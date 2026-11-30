@@ -1,5 +1,13 @@
 # Image and sandbox readiness
 
+This page describes the **current installed** readiness path. The separate
+[Docker Foundation D1 image contract](docker-execution.md#image-capability-contract)
+requires real non-root Pi/native tools and selected-family integration with no auth/model
+call, and strictly local operator-prebuilt images (no runtime build/pull). Its frozen
+credential-free proof covers both required families and storage/default overhead, but does
+not replace this path or prove full-engine/live-provider readiness. No old readiness cache
+or image success is converted into new Docker Foundation evidence.
+
 Factory requires global Playwright and headless Chromium for every ticket, including CLI-only work. Readiness never downloads tools, builds an image, obtains credentials or relaxes verification policy. Provisioning and image rebuilds remain operator actions.
 
 ## Checks before work

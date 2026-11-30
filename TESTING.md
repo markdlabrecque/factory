@@ -1,4 +1,4 @@
-<!-- Commit checks use fixture-owned runtimes, a local namespace-backed acceptance driver and external boundaries across four bounded CI shards plus a separate browser-lifecycle gate. Exact-package offline verification and real browser-image/service-manager smoke checks are distinct opt-in boundaries. -->
+<!-- Commit checks use fixture-owned runtimes and cheap contract units across four bounded CI shards plus browser/namespace boundaries. Real Docker D1 storage/provider-tool preflight, exact-package verification and live service/browser smoke remain distinct opt-in boundaries. -->
 # Testing
 
 ## Run the tests
@@ -35,6 +35,33 @@ The independent browser lifecycle job below remains mandatory. Its file also rem
 Automated tests use temporary homes, synthetic projects, fake clocks and stubbed external commands. Browser-probe fixtures expose the running Node executable in their isolated PATH rather than assuming a system installation path. They must not control real user services, contact trackers, run agents, build Docker images or fetch credentials.
 
 `FACTORY_HOME` changes Factory's filesystem paths. It does **not** isolate `systemctl`, D-Bus or another service manager. Inject the fake backend or place test-owned command stubs first on the child process's PATH. Ensure unhandled calls cannot fall through to the host's service manager.
+
+## Docker Foundation D1
+
+The [D1 execution reference](docs/docker-execution.md) owns the schema, image pins,
+retained-storage topology, helper accounting and the exact opt-in capability/storage
+commands. Ordinary commit tests do not invoke Docker, providers, image provisioning or
+host services for this feature.
+
+```sh
+node --test orchestrator/docker-contract.test.mts orchestrator/docker-candidate.test.mts
+```
+
+These are pure units: effective defaults/ceilings, refusal/isolation/identity, independent
+exit vs cleanup, selected-family capability observations and full-snapshot candidate
+addition/edit/deletion/path/mode/size/inode outcomes. They need no CLI boot, temp repos,
+process mocks or paid calls. The existing documentation boundary parses the standalone v3
+example with the new parser; immutable runtime packaging includes both new modules. New
+matching test files enter the standard commit/shard inventory automatically.
+
+The explicit local proof is a **real Linux/Docker opt-in boundary**, outside ordinary CI.
+It uses the one approved exact local image, network none, empty credentials, real Pi/Claude/
+OpenAI-extension registration and all seven native tools. Both agent/test profiles exhaust
+real tmpfs byte/inode caps, separately exercise defaults, stop the writer/descendants,
+extract with a trusted read-only anchor and verify exact-owned cleanup. It is not a paid
+smoke, full executor/reconciliation, independent review, host/daemon-restart retention or
+portable proof for another endpoint. The proof's own private fsynced custody log is not D2
+production state. Never relabel a fixture or a different image's evidence as this gate.
 
 ## Fixed batch dispatch
 
