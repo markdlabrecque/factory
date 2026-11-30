@@ -114,9 +114,17 @@ _Avoid_: Log line, needs-human label, approval
 An AI participant assigned a role in a run or its preparation.
 _Avoid_: Dispatcher, autonomous operator
 
+**Agent session**:
+A bounded period of work by one **Agent** in one assigned role, with its own working context and history.
+_Avoid_: Run, shared conversation
+
 **Implementer**:
 The agent responsible for making a ticket's candidate change.
 _Avoid_: Verifier
+
+**Sealed candidate**:
+An exact proposed change whose implementation write authority has ended and whose identity is fixed for review and testing.
+_Avoid_: Live workspace, agent's final message
 
 **Verifier**:
 The independent agent responsible for checking the candidate change against its requirements and collecting evidence.
