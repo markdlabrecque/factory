@@ -5,6 +5,13 @@ Live read-only scheduler authorization and delivery claims continue existing exa
 <!-- Operator guidance covers CLI commands, runtime ownership, scheduling, recovery and diagnostics. -->
 # Factory CLI
 
+The [Docker Foundation D1 contract](docker-execution.md) adds typed execution/image/budget
+and candidate definitions plus an opt-in real-Linux proof. It does **not** activate a new
+CLI executor, migrate saved work, replace the installed project loader or grant review/
+publication authority. Its operator-only prebuilt-image recipe is not a runtime build/pull
+path. Current commands below retain their existing implementation until the later
+clean-break integration/removal milestones; do not feed them the execution-only v3 document.
+
 The [project supervisor authority contract](supervisor.md) documents the gate inventory,
 import-safe records, explicit fresh-review/managed-comment outbox boundaries and
 remaining paid-runtime/application prerequisites. The exact local resolution command

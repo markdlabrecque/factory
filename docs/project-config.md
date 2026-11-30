@@ -1,5 +1,10 @@
-<!-- Project-root v2 configuration, fixed model policy and shared execution identity. -->
+<!-- Current project-root v2 settings and the separate D1-only v3 execution-document schema. -->
 # Project settings: `.factory/factory.toml`
+
+The [D1 execution document](#d1-execution-document-version-3) is a separate new Docker
+contract, not yet accepted by the installed CLI/project loader. This page distinguishes
+that future clean-break schema from the current v2 behavior below; there is no conversion
+or fallback between the two execution boundaries.
 
 Supported new projects keep all project data under `.factory`. Shared layout inspection refuses any `.sandcastle` entry, mixed layouts, directory/config symlinks and unknown access before configuration becomes authority. There is no old-layout conversion or fallback. Init may add missing data to an existing safe source-assets-only `.factory` directory; existing commands require a regular, readable `factory.toml` and the usual schema/runtime checks. Historical records and ownership paths are not translated. Global Factory homes, package names and `SANDCASTLE_STATE_DIR` are unchanged.
 
@@ -352,3 +357,56 @@ Updating it requires review
 of the published archive and coordinated replacement of all ESM modules/license,
 then parser, bootstrap, copied-install and full fixture tests. Never replace it
 with an unresolved project npm import: validation precedes npm bootstrap.
+
+## D1 execution document (version 3)
+
+[`parseDockerExecutionToml`](../orchestrator/docker-contract.mts) defines the new,
+**execution-only** contract. Its standalone example and executable image/storage proof are
+in [Docker execution](docker-execution.md#new-execution-document-schema). D1 does not
+replace today's project loader, init profiles or `factory config explain`; do not install
+this partial document as a working project file. Full integration/removal is D5, not a
+legacy mode in the new executor. Useful tracker/instruction/delivery settings have not yet
+been composed into a complete new project schema.
+
+Only root `version = 3` and `[execution]` are accepted. `execution.image` is required and
+names an operator-provisioned local image; launch resolves it to one immutable `sha256:` ID,
+never builds/pulls or follows a changed tag. `[execution.agent]` and `[execution.test]` are
+optional budget tables. No `sandbox`, `setup`, environment interpolation, script hooks,
+unknown fields, version conversion or per-field fallback is accepted. Text is capped at
+256 KiB; parse errors do not echo source. Do not put credentials here.
+
+| Budget key | Agent default / built-in ceiling | Test default / built-in ceiling |
+| --- | --- | --- |
+| `cpus` | 2 / 4 | 1 / 4 |
+| `memory_mib` | 4,096 / 8,192 | 2,048 / 8,192 |
+| `pids` | 256 / 512 | 256 / 512 |
+| `wall_seconds` | 900 / 1,800 per role | 840 / 1,800 per command |
+| `workspace_mib` | 4,096 / 16,384 | 2,048 / 16,384 |
+| `output_mib` | 4 / 16 per execution | 4 / 16 per execution |
+| `export_mib` | 16 / 64 | rejected; not applicable |
+| `changed_paths` | 1,000 / 10,000 | rejected; not applicable |
+
+These are operating limits, **not performance measurements or promised usable tmpfs
+capacity**. The real default-resource preflight and bounded storage evidence are in the
+[D1 reference](docker-execution.md#proven-retained-storage-and-all-write-accounting).
+Workspace byte/inode caps and RAM caps are independent: an execution may OOM before filling
+a tmpfs. Full 16 GiB workspace exhaustion under the 8 GiB process-memory ceiling was not
+run or claimed. No paid-provider/session performance has been measured.
+
+`resolveDockerBudgets` is the single effective-settings resolver for the new contract.
+Trusted host ceilings are programmatic D1 inputs; **no new host config file/CLI flag is
+implemented here**. They may lower but never raise built-in ceilings. Omitted defaults
+clamp downward to the host ceiling; explicit project values above it refuse rather than
+silently clamp. CPU is finite and at least 0.1; other values are positive safe integers.
+A retained session additionally needs more than 64 MiB RAM and eight PIDs to accommodate
+its accounted anchor. Invalid/unknown/obsolete fields refuse. Projects cannot change
+rootfs, capabilities, network/credential policy, UID/entrypoint rules, services, storage
+mechanism or any other isolation field.
+
+The anchor is charged within the role's CPU/RAM/PID budget, not an unbudgeted second
+session. Separate conservative retained-storage RAM reservations are visible in the typed
+specification; D2 admission/capacity wiring is still required. Captured output overflow
+marks truncation and lost required evidence holds. Candidate export overflow rejects the
+whole candidate, never truncates it. Test argv, runtime/input/image/policy digests and
+effective settings bind the execution identity. Token/cost budgets remain separate: a
+local wall timeout cannot bound remote provider charges.

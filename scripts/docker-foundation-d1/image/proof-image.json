@@ -1,0 +1,637 @@
+{
+  "schema": "factory-d1-local-proof-image-v1",
+  "imageId": "sha256:957cbccdd3e00b23f9827d60a073c16773251ed5c4a1a0e3acf6615c16c52e8d",
+  "imageBytes": 2234060743,
+  "localOnly": true,
+  "baseImageId": "sha256:baa1e9f114af18f0e8164f333eadde0e0502b4449a2fb7687bd7b42e58f8dc2f",
+  "baseTrust": {
+    "operatorApproved": true,
+    "envKeysOnly": [
+      "PATH",
+      "NODE_VERSION",
+      "YARN_VERSION"
+    ],
+    "onBuild": false,
+    "declaredVolumes": false,
+    "healthcheck": false,
+    "scope": "Pinned operator-trusted local base, not a forensic audit of deleted lower layers"
+  },
+  "platform": "linux/amd64",
+  "engineVersion": "29.9.2",
+  "effectiveUser": "1000:1000",
+  "entrypoint": [
+    "/usr/bin/env",
+    "-i",
+    "PATH=/usr/local/bin:/usr/bin:/bin",
+    "HOME=/session/home",
+    "TMPDIR=/tmp",
+    "PI_CODING_AGENT_DIR=/session/pi",
+    "PI_OFFLINE=1",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+    "DISABLE_AUTOUPDATER=1",
+    "/usr/local/bin/node",
+    "/opt/factory-proof/runtime/capabilities.mjs"
+  ],
+  "FactoryBuildsOrPulls": false,
+  "assets": [
+    {
+      "path": "scripts/docker-foundation-d1/Dockerfile",
+      "sha256": "a68d0a7aea6f6cb9ca014b765b54c5258b327d21686275e649679b7c8fb751ed"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/capabilities.mjs",
+      "sha256": "f6cd1613e04d0a6d4b035ff8ad5111b846b192e291ac9ea49b109e2b8304a2ac"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/probe.py",
+      "sha256": "9f364f68fa6f3925c278ec503624b9dc02002bb03bf4898fcd0bea078a57cff1"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/storage-quota.mjs",
+      "sha256": "50afca98eca78db09cdf26060da6fc3d5fa8e45b4db04ee70f57af129806f9c8"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/storage-session.mjs",
+      "sha256": "52fa04494b6636267f72bb8d9f5f487a8dd3f1407be7b75c73cffb8e993f016e"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/prepare.py",
+      "sha256": "c00060e8f7c13c5190f0d5b01479002478b2bf0024150e65e6357ea8510ea080"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/image/package.json",
+      "sha256": "21631d368325ac92fa043729b491c3b03bb050706bb5d7f16bd2d0ac1bf37256"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/image/package-lock.json",
+      "sha256": "1944d61d0da4e99e143bb2958dea54cc72d06b6014a1adcb546c5e58067e8e71"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/image/artifacts-manifest.json",
+      "sha256": "d25b438a8b36fa569af5d026e59c2b0a6455f9b4223747baf71d198731230cbb"
+    },
+    {
+      "path": "scripts/docker-foundation-d1/image/installed-tree.json",
+      "sha256": "1d1aef46ad919f0bc741e6c3d9fa6143ffdd335cca7e7923e99a399c4179dfcc"
+    },
+    {
+      "path": "orchestrator/docker-contract.mts",
+      "sha256": "f19978721ad9c7043022ede32d3ab6c72e01709a628f9e7cb095850954dbe94c"
+    },
+    {
+      "path": "orchestrator/docker-candidate.mts",
+      "sha256": "104c88a411b5467027a10d2ce59b862d4a30245a4c70e64ce415368716006980"
+    },
+    {
+      "path": "cli/src/runtime-assets.mts",
+      "sha256": "7e72a51932d27124f9d2917f176f87fa91bff2bfeeaa2595acff9bedc376e1de"
+    }
+  ],
+  "capabilities": {
+    "schema": "factory-d1-offline-capabilities-v1",
+    "versions": {
+      "@earendil-works/pi-coding-agent": "1.5.2",
+      "@earendil-works/pi-ai": "1.5.2",
+      "openai": "7.19.0",
+      "pi-claude-subscription": "1.6.0",
+      "@anthropic-ai/claude-code-linux-x64": "2.1.321"
+    },
+    "models": {
+      "openai": [
+        "gpt-6-luna",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol"
+      ],
+      "pi-claude-subscription": [
+        "claude-haiku-5-5",
+        "claude-sonnet-5-5",
+        "claude-opus-5-5"
+      ]
+    },
+    "tools": [
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "find",
+      "grep",
+      "ls"
+    ],
+    "realToolExecutions": [
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "find",
+      "grep",
+      "ls"
+    ],
+    "nativeToolVersions": {
+      "fd": "fd 10.3.0",
+      "rg": "ripgrep 14.1.1 (rev 4649aa9700)"
+    },
+    "realClaudeVersionChecks": 1,
+    "deniedAuthProbes": [
+      "claude auth status"
+    ],
+    "networkAttempts": 0,
+    "paidSmoke": "NOT RUN"
+  },
+  "storage": [
+    {
+      "profile": "agent",
+      "workspaceBytes": 4294967296,
+      "quotas": [
+        {
+          "path": "/workspace",
+          "bytes": 4294967296,
+          "inodeLimit": 131072,
+          "writtenBeforeENOSPC": 4294967296,
+          "filesBeforeENOSPC": 131071,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 1048576,
+            "bfree": 1048576,
+            "bavail": 1048576,
+            "files": 131072,
+            "ffree": 131071
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 1048576,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 131072,
+            "ffree": 131070
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 1048576,
+            "bfree": 1048576,
+            "bavail": 1048576,
+            "files": 131072,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/session",
+          "bytes": 67108864,
+          "inodeLimit": 4096,
+          "writtenBeforeENOSPC": 67108864,
+          "filesBeforeENOSPC": 4095,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 4095
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 4096,
+            "ffree": 4094
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/tmp",
+          "bytes": 67108864,
+          "inodeLimit": 4096,
+          "writtenBeforeENOSPC": 67108864,
+          "filesBeforeENOSPC": 4095,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 4095
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 4096,
+            "ffree": 4094
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/artifacts",
+          "bytes": 16777216,
+          "inodeLimit": 1024,
+          "writtenBeforeENOSPC": 16777216,
+          "filesBeforeENOSPC": 1023,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 4096,
+            "bfree": 4096,
+            "bavail": 4096,
+            "files": 1024,
+            "ffree": 1023
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 4096,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 1024,
+            "ffree": 1022
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 4096,
+            "bfree": 4096,
+            "bavail": 4096,
+            "files": 1024,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/dev/shm",
+          "bytes": 1048576,
+          "inodeLimit": 256,
+          "writtenBeforeENOSPC": 1048576,
+          "filesBeforeENOSPC": 255,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 256,
+            "bfree": 256,
+            "bavail": 256,
+            "files": 256,
+            "ffree": 255
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 256,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 256,
+            "ffree": 254
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 256,
+            "bfree": 256,
+            "bavail": 256,
+            "files": 256,
+            "ffree": 0
+          }
+        }
+      ],
+      "removedBaseContent": {
+        "/app": [],
+        "/root": null,
+        "/home/node": []
+      },
+      "deniedWrites": {
+        "/root-write-probe": "EROFS",
+        "/credentials/write-probe": "EROFS",
+        "/etc/hosts": "EACCES",
+        "/etc/hostname": "EACCES",
+        "/etc/resolv.conf": "EACCES",
+        "/dev/d1-write-probe": "EACCES",
+        "/dev/mqueue": "RLIMIT_MSGQUEUE=0"
+      },
+      "quotaCgroup": {
+        "memory.max": "8522825728",
+        "memory.swap.max": "0",
+        "memory.peak": "4321476608",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "pids.max": "248",
+        "pids.peak": "7",
+        "cpu.max": "195000 100000"
+      },
+      "defaultCgroup": {
+        "memory.max": "4227858432",
+        "memory.swap.max": "0",
+        "memory.peak": "244850688",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "pids.max": "248",
+        "pids.peak": "26",
+        "cpu.max": "195000 100000"
+      },
+      "writerExit": 137,
+      "writerPidAfterStop": 0,
+      "archiveBytes": 4608,
+      "archiveSha256": "8bc5e33dd069a8c50c9dbf464ac55a2ed9d8da6a274ce878b07d45527ad30488",
+      "retainedPaths": [
+        "generated.txt",
+        "heartbeat.txt",
+        "native.txt"
+      ],
+      "helperAssessment": "Data-only private storage anchor; one sleep process, no listener, project service, role agent or exporter. Budget is subtracted from the one session, not added unaccounted."
+    },
+    {
+      "profile": "test",
+      "workspaceBytes": 2147483648,
+      "quotas": [
+        {
+          "path": "/workspace",
+          "bytes": 2147483648,
+          "inodeLimit": 65536,
+          "writtenBeforeENOSPC": 2147483648,
+          "filesBeforeENOSPC": 65535,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 524288,
+            "bfree": 524288,
+            "bavail": 524288,
+            "files": 65536,
+            "ffree": 65535
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 524288,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 65536,
+            "ffree": 65534
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 524288,
+            "bfree": 524288,
+            "bavail": 524288,
+            "files": 65536,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/session",
+          "bytes": 67108864,
+          "inodeLimit": 4096,
+          "writtenBeforeENOSPC": 67108864,
+          "filesBeforeENOSPC": 4095,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 4095
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 4096,
+            "ffree": 4094
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/tmp",
+          "bytes": 67108864,
+          "inodeLimit": 4096,
+          "writtenBeforeENOSPC": 67108864,
+          "filesBeforeENOSPC": 4095,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 4095
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 4096,
+            "ffree": 4094
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 16384,
+            "bfree": 16384,
+            "bavail": 16384,
+            "files": 4096,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/artifacts",
+          "bytes": 16777216,
+          "inodeLimit": 1024,
+          "writtenBeforeENOSPC": 16777216,
+          "filesBeforeENOSPC": 1023,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 4096,
+            "bfree": 4096,
+            "bavail": 4096,
+            "files": 1024,
+            "ffree": 1023
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 4096,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 1024,
+            "ffree": 1022
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 4096,
+            "bfree": 4096,
+            "bavail": 4096,
+            "files": 1024,
+            "ffree": 0
+          }
+        },
+        {
+          "path": "/dev/shm",
+          "bytes": 1048576,
+          "inodeLimit": 256,
+          "writtenBeforeENOSPC": 1048576,
+          "filesBeforeENOSPC": 255,
+          "byteLimitError": "ENOSPC",
+          "inodeLimitError": "ENOSPC",
+          "before": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 256,
+            "bfree": 256,
+            "bavail": 256,
+            "files": 256,
+            "ffree": 255
+          },
+          "full": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 256,
+            "bfree": 0,
+            "bavail": 0,
+            "files": 256,
+            "ffree": 254
+          },
+          "inodeFull": {
+            "type": 16914836,
+            "bsize": 4096,
+            "frsize": 4096,
+            "blocks": 256,
+            "bfree": 256,
+            "bavail": 256,
+            "files": 256,
+            "ffree": 0
+          }
+        }
+      ],
+      "removedBaseContent": {
+        "/app": [],
+        "/root": null,
+        "/home/node": []
+      },
+      "deniedWrites": {
+        "/root-write-probe": "EROFS",
+        "/credentials/write-probe": "EROFS",
+        "/etc/hosts": "EACCES",
+        "/etc/hostname": "EACCES",
+        "/etc/resolv.conf": "EACCES",
+        "/dev/d1-write-probe": "EACCES",
+        "/dev/mqueue": "RLIMIT_MSGQUEUE=0"
+      },
+      "quotaCgroup": {
+        "memory.max": "8522825728",
+        "memory.swap.max": "0",
+        "memory.peak": "2168479744",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "pids.max": "248",
+        "pids.peak": "7",
+        "cpu.max": "95000 100000"
+      },
+      "defaultCgroup": {
+        "memory.max": "2080374784",
+        "memory.swap.max": "0",
+        "memory.peak": "212250624",
+        "memory.events": "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\nsock_throttled 0",
+        "pids.max": "248",
+        "pids.peak": "26",
+        "cpu.max": "95000 100000"
+      },
+      "writerExit": 137,
+      "writerPidAfterStop": 0,
+      "archiveBytes": 4608,
+      "archiveSha256": "e7f50500f17bedcc9a16705e9f45f9bd26d59d4d1337e2c610cb63d6c7ccae72",
+      "retainedPaths": [
+        "generated.txt",
+        "heartbeat.txt",
+        "native.txt"
+      ],
+      "helperAssessment": "Data-only private storage anchor; one sleep process, no listener, project service, role agent or exporter. Budget is subtracted from the one session, not added unaccounted."
+    }
+  ],
+  "cleanup": "CONFIRMED exact owned probe resources absent",
+  "notProven": [
+    "D2-D6 engine/lifecycle/review/delivery integration",
+    "Host or daemon restart retention",
+    "Live OpenAI or Anthropic calls/auth",
+    "Hostile image/kernel isolation",
+    "Portability to another Docker endpoint",
+    "Full 16 GiB workspace exhaustion at the 8 GiB process-memory ceiling"
+  ]
+}

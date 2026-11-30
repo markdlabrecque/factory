@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loadTomlConfig } from '../../orchestrator/project-config.mts';
+import { parseDockerExecutionToml } from '../../orchestrator/docker-contract.mts';
 import { loadInstructions } from '../../orchestrator/instructions.mts';
 import { resolveTicketModel } from '../../orchestrator/models.mts';
 import { ROLE_TIERS, modelForRole } from '../../orchestrator/model-policy.mts';
@@ -17,7 +18,7 @@ import { installedFixture } from './workflow-fixture.mts';
 import { factoryToml } from './config-fixture.mts';
 
 const repo = fileURLToPath(new URL('../../', import.meta.url));
-const guides = ['README.md', 'TESTING.md', 'docs/factory-cli.md', 'docs/ticket-readiness.md', 'docs/project-config.md', 'docs/execution-context.md', 'docs/sandcastle-patch.md', 'docs/image-readiness.md', 'docs/board-design-prototype.md', 'orchestrator/ADAPTING.md', 'skills/factory-setup/SKILL.md'];
+const guides = ['README.md', 'TESTING.md', 'docs/factory-cli.md', 'docs/ticket-readiness.md', 'docs/project-config.md', 'docs/docker-execution.md', 'docs/execution-context.md', 'docs/sandcastle-patch.md', 'docs/image-readiness.md', 'docs/board-design-prototype.md', 'orchestrator/ADAPTING.md', 'skills/factory-setup/SKILL.md'];
 const text = (file: string) => readFileSync(join(repo, file), 'utf8');
 function fences(source: string, language: string) {
   return [...source.matchAll(new RegExp('^\\s*```' + language + '[^\\n]*\\n([\\s\\S]*?)^\\s*```[ \\t]*$', 'gm'))].map(m => m[1].replace(/^ {1,3}/gm, ''));
@@ -29,6 +30,13 @@ test('every documented TOML fence parses as a complete example or compatible fra
   let count = 0;
   for (const guide of guides) for (const snippet of fences(text(guide), 'toml')) {
     count++;
+    if (/^version\s*=\s*3\s*$/m.test(snippet)) {
+      const parsed = parseDockerExecutionToml(snippet);
+      assert.equal(parsed.image, 'project/factory-image:operator-built');
+      assert.equal(parsed.budgets.agent.memory_mib, 4096);
+      assert.equal(parsed.budgets.test.memory_mib, 2048);
+      continue;
+    }
     let base = factoryToml('owner/repo');
     if (/^\[sandbox\]/m.test(snippet) && !/^version\s*=/m.test(snippet)) base = base.replace(/\[sandbox\][\s\S]*$/, '');
     const full = /^version\s*=/m.test(snippet) ? snippet : base + '\n' + snippet;
@@ -40,7 +48,7 @@ test('every documented TOML fence parses as a complete example or compatible fra
     if (/kind = "github"/.test(snippet)) { assert.equal(parsed.TRACKER.kind, 'github'); assert.equal(parsed.MERGE.auto, true); assert.equal(parsed.AGENT.family, 'openai'); }
     if (/kind = "gitlab"/.test(snippet)) { assert.equal(parsed.AGENT.family, 'anthropic'); assert.equal(parsed.MERGE.auto, false); }
   }
-  assert.equal(count, 10, 'new examples require fixture classification');
+  assert.equal(count, 11, 'new examples require fixture classification');
   for (const key of ['provider', 'model', 'thinking', 'model_aliases']) {
     writeFileSync(join(config, 'factory.toml'), factoryToml('owner/repo') + `\n[agent]\n${key} = "old"\n`);
     assert.throws(() => loadTomlConfig(config));

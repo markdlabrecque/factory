@@ -1,0 +1,11 @@
+{
+  "name": "factory-d1-operator-proof-image",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.5.2",
+    "@earendil-works/pi-ai": "1.5.2",
+    "@anthropic-ai/claude-code-linux-x64": "2.1.321",
+    "pi-claude-subscription": "file:./pi-claude-subscription-0c3fcc3.tar.gz"
+  }
+}
