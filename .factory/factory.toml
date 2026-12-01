@@ -8,7 +8,7 @@ project = "markdlabrecque/factory" # factory:project
 host = "github.com"
 
 [agent]
-family = "openai" # openai|anthropic
+family = "anthropic" # openai|anthropic; anthropic uses the Claude subscription (CLAUDE_CODE_OAUTH_TOKEN)
 
 # [workflow]
 # mode = "project"
@@ -53,6 +53,9 @@ analysis_timeout_minutes = 10
 conflict_ignore = []
 prune_after_days = 30
 [ci]
+# Batch gate test: offline, self-contained and runs on the image's Node as the unprivileged checkout user.
+batch_test_argv = ["node", "--test", "orchestrator/docker-contract.test.mts"]
+batch_test_paths = ["orchestrator"]
 wait_minutes = 30
 no_pipeline_minutes = 5
 [sandbox]
