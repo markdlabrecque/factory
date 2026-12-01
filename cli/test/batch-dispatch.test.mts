@@ -138,7 +138,8 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
   assert.doesNotMatch(readFileSync(calls,'utf8'),/issues\/79\b|issue view 79\b/,'foreign/unknown parent must not resolve the local decoy');
   assert.deepEqual(ledger().map(r=>r[0]),['21']);const firstToken=ledger()[0][1];
   cmd('tick',{RESOLVED_EXTERNAL:'1'});const final=ledger();assert.deepEqual(final.map(r=>r[0]),['21','22']);assert.equal(final[0][1],firstToken);assert.notEqual(final[1][1],firstToken);
-  assert.deepEqual(readFileSync(turns,'utf8').trim().split('\n').map(s=>JSON.parse(s)),final);
+  // The fake Pi exits non-zero, a provider failure: each claimed member's turn is retried exactly once under the same claim.
+  assert.deepEqual(readFileSync(turns,'utf8').trim().split('\n').map(s=>JSON.parse(s)),final.flatMap(r=>[r,r]));
   const b=submitBatch(p,'project',['11','12','13','14','15','16']);
   const source=commandContextSource({kind,host:'fixture.test',project:'org/repo'},42,process.env,b.repositoryId);
   const policy=readRuns(p.state,false).find(r=>r.iid==='21')!.batchMember!.policyIdentity;

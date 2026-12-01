@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { installBatchFixture } from './fixtures/batch-review.mts';
 import { proposeImplementation, redactTail } from './batch-sandbox.mts';
 
-type Step = {stdout:string;stderr?:string;corruptHistory?:boolean} | {exit:number;stderr:string};
+type Step = {stdout:string;stderr?:string;corruptHistory?:boolean} | {exit:number;stderr:string;corruptHistory?:boolean};
 const IMAGE='sha256:'+'a'.repeat(64), SECRET='fixture-credential-value-0123456789abcdef';
 
 async function implementer(t:TestContext,steps:Step[]){
@@ -29,7 +29,7 @@ fs.appendFileSync(log,JSON.stringify({prompt,token:process.env.OPENAI_API_KEY})+
 const step=JSON.parse(fs.readFileSync(${JSON.stringify(script)},'utf8'))[n];if(!step)process.exit(97);
 const dir=args.indexOf('--session-dir'),file=dir>=0?path.join(args[dir+1],'s.jsonl'):args[args.indexOf('--session')+1];
 if(dir>=0)fs.writeFileSync(file,JSON.stringify({type:'session',version:3,id:'fixture',cwd:process.cwd()})+'\\n');
-if(step.exit){process.stderr.write(step.stderr);process.exit(step.exit)}
+if(step.exit){if(step.corruptHistory)fs.appendFileSync(file,'partial failed turn\\n');process.stderr.write(step.stderr);process.exit(step.exit)}
 const prior=fs.readFileSync(file,'utf8').trim().split('\\n').length-1;
 [{role:'user',content:prompt},{role:'assistant',content:[{type:'text',text:step.stdout}]}].forEach((message,i)=>{
   const id=prior+i+1;fs.appendFileSync(file,JSON.stringify({type:'message',id:String(id),parentId:id===1?null:String(id-1),message})+'\\n');
@@ -127,7 +127,30 @@ test('a Pi authentication failure stops as provider-auth-failed with a bounded, 
   const r=await implementer(t,[{exit:1,stderr}]);
   const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
   assert.equal(error.reasonCode,'provider-auth-failed');
+  assert.equal(r.prompts().length,1,'auth failure is not retried');
   assert.match(error.message,/401 Invalid bearer \[redacted\]/);
   for(const secret of [SECRET,'sk-ant-oat01','abcdefghijklmnop','xxxxxxxxxx'])assert(!error.message.includes(secret),secret);
   assert(error.message.length<500);
+});
+
+const relay=`[pi-claude-subscription] relay POST /v1/messages rejected: one Messages request per turn token ${SECRET}\nUnknown error from Claude CLI`;
+
+test('a provider failure mid-session is retried once from the last validated history and the proposal proceeds',async t=>{
+  const list={stdout:JSON.stringify({tool:'list',args:{side:'candidate',path:'docs'}})};
+  const r=await implementer(t,[list,{exit:1,stderr:relay,corruptHistory:true},edit,{stdout:'{"done":true}'}]);
+  const tip=await r.run();
+  assert.equal(r.git('show',`${tip}:docs/hello.md`),'hello');
+  const prompts=r.prompts();assert.equal(prompts.length,4);assert.equal(prompts[2],prompts[1],'the failed turn is resent unchanged');
+});
+
+test('a provider failure on the first turn is retried; a second failure stops as provider-failed with redacted evidence',async t=>{
+  const recovered=await implementer(t,[{exit:1,stderr:relay},edit,{stdout:'{"done":true}'}]);
+  assert.notEqual(await recovered.run(),recovered.start);
+
+  const r=await implementer(t,[{exit:1,stderr:relay},{exit:2,stderr:relay}]);
+  const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
+  assert.equal(error.reasonCode,'provider-failed');
+  assert.equal(r.prompts().length,2);
+  assert.match(error.message,/^Implementation proposal unavailable \(provider-failed\); stderr: ".*Unknown error from Claude CLI"$/);
+  assert(!error.message.includes(SECRET));
 });
