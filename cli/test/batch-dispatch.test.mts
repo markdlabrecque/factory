@@ -3,7 +3,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {join} from 'node:path';
-import {mkdirSync,readFileSync,readdirSync,writeFileSync,symlinkSync} from 'node:fs';
+import {mkdirSync,readFileSync,readdirSync,writeFileSync,symlinkSync,renameSync,rmSync} from 'node:fs';
 import {withAdmission,writeBaselineReservations,ownerOf,readAdmission} from '../../board/admission.mts';
 import {home} from './schedule-helpers.mts';
 import {install} from './runtime-fixture.mts';
@@ -13,6 +13,7 @@ import {factoryToml} from './config-fixture.mts';
 import {addProject} from '../src/projects.mts';
 import {advanceBatch,submitBatch} from '../src/batch.mts';
 import {dispatchBatch} from '../src/batch-dispatch.mts';
+import {projectLayoutPaths} from '../../orchestrator/project-layout.mts';
 import {freezeTicketInput} from '../../orchestrator/ticket-input.mts';
 import {commandContextSource} from '../../orchestrator/ticket-context-source.mts';
 import {claimRun,keyFor,readRuns} from '../../board/board.mts';
@@ -148,11 +149,12 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
   writeFileSync(join(root,'newly-touched'),'candidate 11');git('add','newly-touched');git('commit','-m','fixture candidate 11');const candidate=git('rev-parse','HEAD').toString().trim();
   const launches:number[]=[];
   const obs:DeliveryObserver=(scope,iid)=>scope.id===b.id && iid===11 && scope.expectedHead===candidate?{state:'landed',iid,batch:scope.id,repositoryId:scope.repositoryId,destination:scope.destinationRef,observedHead:scope.expectedHead,commit:candidate}:unavailableDelivery(scope,iid);
-  const pass=()=>dispatchBatch(p,'project',b.id,obs,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:false}),load:async()=>async input=>{
+  const pass=(observer:DeliveryObserver=obs)=>dispatchBatch(p,'project',b.id,observer,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:false}),load:async()=>async input=>{
     const iid=input.ticket.context.child.iid;launches.push(iid);
     const run=readRuns(p.state,false).find(r=>r.iid===String(iid)&&r.claim===input.run);assert.match(run?.batchMember?.policyIdentity??'',/^[a-f0-9]{64}$/);
     if(iid===11) {assert.match(input.ticket.text,/Parent requirements/);assert.deepEqual(run?.batchMember?.footprint,['only-one-path'],'the prediction underestimated the edit');}
     if(iid===15) assert.deepEqual(run?.batchMember?.footprint,['newly-touched'],'missing gate scope must supersede even a narrow prediction');
+    if(iid===12 && kind==='github') throw Object.assign(Error('fixture classified stop'),{reasonCode:'malformed-reply'});
     return {status:iid===12?'stopped':'approved',reason:'fixture gate',binding:{attempt:'fixture',...(iid===11?{expectedHead:input.expectedHead,candidate,run:input.run,ticket:iid,batch:b.id,project:`${kind}://fixture.test/org/repo`,destination:b.destinationRef,requirementsDigest:input.ticket.hash}:{})}};
   }});
   const hold=(n:number)=>JSON.parse(readFileSync(join(p.state,'batches',b.id,`selection-${n}.json`),'utf8')).reason;
@@ -166,17 +168,41 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
   const board=await import('../../board/board.mts');for(const n of [1,2]){board.setProject(`other${n}`);board.holdClaim(readRuns(p.state,false).find(r=>r.project===`other${n}`)!.claim);board.setStage('1',{stage:'waiting'})}board.holdClaim(undefined);
   // The first batch's landed prerequisite still has its approval card. Its observer may release that footprint, not transfer write authority.
   const other=submitBatch(p,'project',['31']);
-  const runOther=(observer:DeliveryObserver)=>dispatchBatch(p,'project',other.id,observer,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),load:async()=>async()=>({status:'stopped',reason:'fixture',binding:{attempt:'another'}})});
+  const runOther=(observer:DeliveryObserver)=>dispatchBatch(p,'project',other.id,observer,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),load:async()=>async()=>{if(kind==='github')throw Error('fixture unclassified stop');return {status:'stopped',reason:'fixture',binding:{attempt:'another'}}}});
   await runOther(unavailableDelivery);assert.ok(!readRuns(p.state,false).some(r=>r.iid==='31'));
   await runOther(obs);assert.equal(readRuns(p.state,false).find(r=>r.iid==='31')?.batchMember?.id,other.id);
+  const otherSelection=()=>JSON.parse(readFileSync(join(p.state,'batches',other.id,'selection-31.json'),'utf8'));
+  assert.equal(otherSelection().reasonCode,'unspecified');
+  await runOther(obs);assert.equal(otherSelection().reasonCode,'unspecified');
   const m15=join(graphDir,keyFor('15','org/repo')+'.json');
   writeFileSync(m15,JSON.stringify({...JSON.parse(readFileSync(m15,'utf8')),baseSha:candidate}));
   await pass();assert.deepEqual(launches,[11,12,15]);assert.match(hold(16),/#12.*stopped/);
+  const stopCode=()=>JSON.parse(readFileSync(join(p.state,'batches',b.id,'selection-12.json'),'utf8')).reasonCode;
+  assert.equal(stopCode(),kind==='github'?'malformed-reply':'unspecified');
+  await t.test('pass-level holds retain stopped evidence and cannot rerun the member',async()=>{
+    const selection=()=>JSON.parse(readFileSync(join(p.state,'batches',b.id,'selection-12.json'),'utf8'));
+    const before=selection(),evidence=projectLayoutPaths(root).evidence,saved=evidence+'-saved';
+    renameSync(evidence,saved);writeFileSync(evidence,'not a directory');
+    try {
+      await assert.rejects(pass,/project:/);
+      assert.equal(selection().status,'stopped');
+      assert.equal(selection().reason,before.reason);
+      assert.equal(stopCode(),before.reasonCode);
+    } finally {rmSync(evidence);renameSync(saved,evidence);}
+    await pass((scope,iid)=>{if(iid===12)throw Error('fixture observation hold');return obs(scope,iid)});
+    assert.equal(selection().status,'stopped');
+    assert.equal(selection().reason,before.reason);
+    assert.equal(stopCode(),before.reasonCode);
+    await pass();
+    assert.equal(stopCode(),before.reasonCode);
+    assert.deepEqual(launches,[11,12,15]);
+  });
   assert.deepEqual(readRuns(p.state,false).filter(r=>r.project==='org/repo').map(r=>r.iid).sort(),['11','12','15','21','22','31']);
   for(const cmd of ['dispatch','tick']) {
     const out=execFileSync(process.execPath,[p.bin,cmd,'--project','project','--batch',b.id],{encoding:'utf8',stdio:'pipe'});
     assert.match(out,/#11 waiting: Gate approved; awaiting observed delivery/);assert.match(out,/#13 held: Waiting on #77/);
     assert.match(hold(16),/#12.*stopped/);
+    assert.equal(stopCode(),kind==='github'?'malformed-reply':'unspecified');
     assert.deepEqual(readRuns(p.state,false).filter(r=>r.project==='org/repo').map(r=>r.iid).sort(),['11','12','15','21','22','31']);
   }
   const lastGate=readRuns(p.state,false).find(r=>r.iid==='15')!.batchMember!;assert.equal(lastGate.gate,'approved');assert.deepEqual(lastGate.footprint,['*'],'missing candidate scope remains reserved');
