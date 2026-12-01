@@ -25,6 +25,7 @@ import { resolveMembers } from './batch-tracker.mts';
 import { runStateDir } from './runs.mts';
 import { projectWorkflow } from './workflow.mts';
 import type { Paths } from './paths.mts';
+import { REASONS, type Reason } from '../../board/execution-events.mts';
 import type { BatchEvidence, runStandardBatchMember } from '../../orchestrator/batch-review.mts';
 
 type GateResult = Pick<BatchEvidence,'status'|'reason'> & {binding:Pick<BatchEvidence['binding'],'attempt'> & Partial<BatchEvidence['binding']>};
@@ -43,8 +44,8 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
   const rows=()=>readRuns(dir,false).filter(r=>r.project===tracker.project);
   const row=(iid:number)=>rows().find(r=>r.iid===String(iid));
   const prerequisites=new Map<number,number[]>();
-  const report=(iid:number,status:string,reason:string)=>{
-    writeDurable(join(store,`selection-${iid}.json`),JSON.stringify({batch:id,iid,status,reason,prerequisites:prerequisites.get(iid)??[],nextAction:status==='held'?'Inspect the blocker or admission fence, then repeat this batch pass':status==='waiting'?'Reconcile delivery; approval alone cannot unblock dependants':status==='stopped'?'Inspect the stopped attempt without deleting its evidence':null,at:new Date().toISOString()})+'\n');
+  const report=(iid:number,status:string,reason:string,reasonCode?:Reason)=>{
+    writeDurable(join(store,`selection-${iid}.json`),JSON.stringify({batch:id,iid,status,reason,...(reasonCode?{reasonCode}:{}),prerequisites:prerequisites.get(iid)??[],nextAction:status==='held'?'Inspect the blocker or admission fence, then repeat this batch pass':status==='waiting'?'Reconcile delivery; approval alone cannot unblock dependants':status==='stopped'?'Inspect the stopped attempt without deleting its evidence':null,at:new Date().toISOString()})+'\n');
     log(`#${iid} ${status}: ${reason}`);
   };
   const delivery:DeliveryObserver=(b,iid)=>{
@@ -138,7 +139,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
         onClaim?.();
         const token=claim.run.claim!;
         jobs.push((async()=>{
-          let completed=false, evidence:GateResult|undefined, reason='Gate unavailable; reconcile the claimed attempt';
+          let completed=false, evidence:GateResult|undefined, reason='Gate unavailable; reconcile the claimed attempt', code:Reason|undefined;
           try {
             evidence=await runGate({repo:b.root,state:store,batch:id,destination:b.destinationRef,expectedHead:b.expectedHead,run:token,ticket,observeHead:async()=>({kind:'owned',head:owned().expectedHead})},config,image!,()=>process.env[config.AGENT.family==='openai'?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN']??'');
             reason=evidence.status==='approved'?'Gate approved; awaiting observed delivery':evidence.reason;
@@ -150,7 +151,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
               completed='git' in result && result.git==='landed' && result.tracker==='complete';
               reason=result.reason;
             }
-          } catch(e) {reason=(e as Error).message;}
+          } catch(e) {reason=(e as Error).message;const c=(e as {reasonCode?:unknown}).reasonCode;code=REASONS.includes(c as Reason)?c as Reason:undefined;}
           const binding=evidence?.binding;
           const actual=evidence?.status!=='approved'?undefined:binding?.run===token && binding.ticket===iid && binding.batch===b.id && binding.destination===b.destinationRef && binding.project===`${identity.kind}://${identity.host}/${identity.project}` && binding.requirementsDigest===ticket.hash
             ? approvedFootprint(b.root,binding.expectedHead,binding.candidate) : ['*'];
@@ -158,8 +159,8 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
             const key=keyFor(String(iid),tracker.project), r=row(iid);
             if(tx.state.claims[key]?.token!==token || r?.claim!==token || r.batchMember?.id!==id) throw Error('Batch claim changed; reconcile without replay');
             const stage=completed?'done':evidence?.status==='approved'?'waiting':'stopped';
-            writeRecord(dir,key,{...r,stage,claim:undefined,note:reason,updatedAt:new Date().toISOString(),batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}});
-            delete tx.state.claims[key];tx.commit();report(iid,stage,reason);
+            writeRecord(dir,key,{...r,stage,claim:undefined,note:reason,updatedAt:new Date().toISOString(),batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},undefined,code);
+            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code);
           });
         })().catch(error=>{settlementErrors.push(error)}));
       } catch(e) {report(iid,'held',(e as Error).message);}

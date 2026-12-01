@@ -1,4 +1,5 @@
 // Private provider histories with host-mediated, role-specific tools. Pi never executes project code.
+// Replies are parsed tolerantly (one JSON object, one bounded re-prompt); stops carry a classified code and redacted evidence tails.
 import { execFile } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -16,7 +17,32 @@ export interface BatchSandbox {
   review(role: ReviewRole, invocation: string, prompt: string, pins:ViewPins): Promise<ProcessResult>;
   withTestSession?<T>(invocation:string,review:(send:SendTurn)=>Promise<T>,pins:ViewPins):Promise<T>;
 }
-const unavailable=():ProcessResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable'});
+export type StopCode = 'malformed-reply'|'provider-auth-failed'|'no-edits'|'unspecified';
+type Stop = {code:StopCode;reply:string;stderr:string};
+type RoleResult = ProcessResult & {stop?:Stop};
+const unavailable=(stop?:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',...(stop?{stop}:{})});
+const REPROMPT='Your previous reply was not one JSON object. Reply with only one JSON object, with no labels, prefixes or prose.';
+const AUTH=/\b401\b|invalid bearer|failed to authenticate|authentication failed|unauthori[sz]ed|invalid (?:x-)?api[ _-]?key|incorrect api key/i;
+/** Pure JSON, else one object after at most 256 characters of brace-free stray text (such as `_tool_call\n`). Prose yields nothing. */
+function replyJson(stdout:string):string|undefined{
+  const text=stdout.trim();
+  try{JSON.parse(text);return text}catch{/* try one labelled object */}
+  const start=text.indexOf('{'),object=text.slice(start);
+  if(start<1||start>256||text.slice(0,start).includes('}'))return;
+  try{const value=JSON.parse(object);if(value&&typeof value==='object'&&!Array.isArray(value))return object}catch{/* malformed */}
+}
+/** Bounded one-line tail with known credentials, sk- keys, bearer/authorization values, env assignments and long opaque runs removed. */
+export function redactTail(text:string,secrets:string[]=[],limit=300){
+  let s=text;for(const secret of secrets)if(secret)s=s.split(secret).join('[redacted]');
+  s=s.replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[redacted]').replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,'$1[redacted]')
+    .replace(/\b(authorization\s*[:=]\s*)\S+/gi,'$1[redacted]').replace(/\b([A-Za-z_][A-Za-z0-9_]*)=[^\s"',;]+/g,'$1=[redacted]')
+    .replace(/[A-Za-z0-9_+/-]{32,}={0,2}/g,'[redacted]').replace(/[\x00-\x1f\x7f]+/g,' ').trim();
+  return s.length>limit?'…'+s.slice(-limit):s;
+}
+function evidence(code:StopCode,result:ProcessResult,credential:()=>string):Stop{
+  let secret='';try{secret=credential()}catch{/* nothing extra to strip */}
+  return {code,reply:redactTail(result.stdout,[secret]),stderr:redactTail(result.stderr,[secret])};
+}
 const LIMITS={calls:32,context:512*1024,initial:512*1024,reply:1024*1024,roleMs:15*60_000};
 async function privateHome<T>(use:(home:string)=>Promise<T>){
   const home=mkdtempSync(join(tmpdir(),'factory-role-'));
@@ -30,7 +56,7 @@ function toolLessTurn(home:string,model:string,credential:()=>string,prompt:stri
   const key=model.startsWith('openai/')?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN';
   return new Promise(resolve=>{
     const child=execFile('pi',args,{cwd:home,env:{PATH:process.env.PATH,HOME:home,TMPDIR:home,PI_CODING_AGENT_DIR:home,[key]:token},
-      encoding:'utf8',maxBuffer:LIMITS.reply,timeout,signal,killSignal:'SIGKILL'},(err,stdout,stderr)=>resolve(err?unavailable():{exit:0,stdout,stderr}));
+      encoding:'utf8',maxBuffer:LIMITS.reply,timeout,signal,killSignal:'SIGKILL'},(err,stdout,stderr)=>resolve(err?{exit:null,stdout:String(stdout??''),stderr:String(stderr??'')}:{exit:0,stdout,stderr}));
     child.stdin!.on('error',()=>{});child.stdin!.end(prompt);
   });
 }
@@ -56,11 +82,11 @@ function shape(args:unknown,allowed:string[]){
   return args as Record<string,unknown>;
 }
 type Tool = (name:unknown,args:unknown,left:number)=>unknown;
-async function providerSession<T>(model:string,credential:()=>string,tool:Tool,use:(send:SendTurn)=>Promise<T>,signal?:AbortSignal){
+async function providerSession<T>(model:string,credential:()=>string,tool:Tool,use:(send:(prompt:string,timeoutMs?:number)=>Promise<RoleResult>)=>Promise<T>,signal?:AbortSignal){
   return privateHome(async home=>{
     const directory=join(home,'history');mkdirSync(directory,{mode:0o700});
     const turns:{prompt:string;answer:string}[]=[],end=performance.now()+LIMITS.roleMs;
-    let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0;
+    let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false;
     return use(async(initial,timeout)=>{
       const deadline=Math.min(end,timeout===undefined?end:performance.now()+timeout);
       if(Buffer.byteLength(initial)>LIMITS.initial)return unavailable();
@@ -71,14 +97,21 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
         if(identity){const confirmed=transcript(directory,home,turns);if(confirmed.id!==identity.id||confirmed.file!==identity.file)return unavailable();}
         const result=await toolLessTurn(home,model,credential,prompt,identity?['--session',identity.file]:['--session-dir',directory],left,signal);
         answers+=Buffer.byteLength(result.stdout);
-        if(signal?.aborted||result.exit!==0||performance.now()>deadline||answers>2*LIMITS.reply)return unavailable();
+        if(result.exit!==0&&!signal?.aborted)return unavailable(evidence(AUTH.test(result.stderr)?'provider-auth-failed':'unspecified',result,credential));
+        if(signal?.aborted||performance.now()>deadline||answers>2*LIMITS.reply)return unavailable();
         turns.push({prompt,answer:result.stdout});
         const confirmed=transcript(directory,home,turns);
         if(identity&&(confirmed.id!==identity.id||confirmed.file!==identity.file))return unavailable();
         identity=confirmed;
-        let parsed;
-        try{parsed=JSON.parse(result.stdout)}catch{return result;}
-        if(!parsed||!Object.hasOwn(parsed,'tool'))return result;
+        // A malformed reply gets one bounded re-prompt in the same history, never a role ending or a guessed request.
+        const json=replyJson(result.stdout);
+        if(json===undefined){
+          if(malformed||++calls>LIMITS.calls)return unavailable(evidence('malformed-reply',result,credential));
+          malformed=true;prompt=REPROMPT;continue;
+        }
+        malformed=false;
+        const parsed=JSON.parse(json);
+        if(!parsed||!Object.hasOwn(parsed,'tool'))return {...result,stdout:json};
         if(++calls>LIMITS.calls||timeout!==undefined)return unavailable();
         shape(parsed,['tool','args']);
         const output=await tool(parsed.tool,parsed.args,Math.floor(deadline-performance.now()));
@@ -180,7 +213,12 @@ export async function proposeImplementation(repo:string,image:string,start:strin
   const result=await providerSession(model,credential,tool,send=>send(prompt),signal);
   let done:unknown;
   try{done=JSON.parse(result.stdout)}catch{/* fail closed below */}
-  if(result.exit!==0||!done||JSON.stringify(done)!=='{"done":true}'||!edits.size)throw Error('Implementation proposal unavailable');
+  const finished=result.exit===0&&JSON.stringify(done)==='{"done":true}';
+  if(!finished||!edits.size){
+    const stop=result.stop??evidence(finished?'no-edits':'unspecified',result,credential);
+    const detail=[stop.reply&&`reply: ${JSON.stringify(stop.reply)}`,stop.stderr&&`stderr: ${JSON.stringify(stop.stderr)}`].filter(Boolean).join('; ');
+    throw Object.assign(Error(`Implementation proposal unavailable (${stop.code})${detail?'; '+detail:''}`),{reasonCode:stop.code});
+  }
   return tip;
 }
 export function standardBatchSandbox(imageId:string,model:string,credential:()=>string,signal?:AbortSignal):BatchSandbox {

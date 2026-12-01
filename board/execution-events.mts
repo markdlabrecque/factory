@@ -5,7 +5,7 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, read
 import { join } from 'node:path';
 import { afterAdmission, observationFailure, ownerOf, ownerState, writeDurable } from './admission.mts';
 
-export const REASONS = ['dependency-unsatisfied', 'dependency-unknown', 'conflict', 'capacity', 'analysis-stale', 'environment-unready', 'verification-fail', 'verification-inconclusive', 'publication-failed', 'ci-pending', 'ci-failed', 'requirements-changed', 'ownership-unknown', 'operator-pause', 'budget-exhausted', 'process-exited', 'merged', 'unspecified'] as const;
+export const REASONS = ['dependency-unsatisfied', 'dependency-unknown', 'conflict', 'capacity', 'analysis-stale', 'environment-unready', 'verification-fail', 'verification-inconclusive', 'publication-failed', 'ci-pending', 'ci-failed', 'requirements-changed', 'ownership-unknown', 'operator-pause', 'budget-exhausted', 'process-exited', 'malformed-reply', 'provider-auth-failed', 'no-edits', 'merged', 'unspecified'] as const;
 export type Reason = typeof REASONS[number];
 export const KINDS = ['execution-admitted', 'stage-changed', 'parked-reason-changed', 'recovery-admitted', 'recovery-phase-changed', 'recovery-settled', 'action-requested', 'action-result', 'supervisor-observed'] as const;
 export type Kind = typeof KINDS[number];
