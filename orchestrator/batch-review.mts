@@ -284,7 +284,7 @@ async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,memb
       : tests.exit===null ? {status:'held',reason:'Host could not observe completion of the configured test process'}
       : missingMaterial ? {status:'held',reason:'Exact review material missing, unrepresentable or over limit'}
       : classifyBatchReview(passed,reviews,rejected);
-    const result: BatchEvidence = {version:BATCH_EVIDENCE_VERSION,binding,tests,reviews,...outcome,...(retries.length?{providerRetries:retries}:{})};
+    const result: BatchEvidence = {version:BATCH_EVIDENCE_VERSION,binding,tests,reviews,...outcome,...(retries.length?{providerRetries:[...retries]}:{})};
     db.prepare('UPDATE attempts SET rejected=?,result=? WHERE id=? AND result IS NULL').run(Number(['rework','stopped'].includes(outcome.status)),JSON.stringify(result),attempt);
     return result;
   } finally { db.close(); }

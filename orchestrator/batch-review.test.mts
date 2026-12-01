@@ -179,6 +179,22 @@ test('assembled standard member runs its implementer and both role verdicts with
   }
 });
 
+test('an implementer provider retry reaches the persisted attempt evidence redacted',async t=>{
+  const {input,root}=setup(t,true),{testArgv,testPaths,deltaTip,deltaBase,...member}=input;
+  const fixture=await installBatchFixture(root,testArgv,()=>approval,`
+    console.log(JSON.stringify({edits:[{path:'api.cjs',content:'module.exports=1'}]}));`);
+  const path=process.env.PATH;process.env.PATH=fixture.bin+':'+path;t.after(()=>{process.env.PATH=path;fixture.close()});
+  writeFileSync(join(fixture.bin,'provider-fail-once'),'implementer');
+  writeFileSync(join(root,'factory.toml'),readFileSync(new URL('./factory.personal.toml',import.meta.url),'utf8')
+    .replace('[ci]',`[ci]\nbatch_test_argv = ${JSON.stringify(testArgv)}\nbatch_test_paths = ${JSON.stringify(testPaths)}`));
+  const receipt=await runStandardBatchMember(member,loadTomlConfig(root),'sha256:'+'a'.repeat(64),()=> 'fixture-only');
+  assert.equal(receipt.status,'approved');
+  const stored=readBatchEvidence(input.state,receipt.binding.attempt)!;
+  assert.deepEqual(stored.providerRetries,[{role:'implementation',code:'provider-failed',reply:'',
+    stderr:'[pi-claude-subscription] relay POST /v1/messages rejected token [redacted] Unknown error from Claude CLI'}]);
+  assert(!JSON.stringify(stored).includes('fixture-only'),'stored retry evidence is redacted');
+});
+
 test('loss of the initial private assessment cannot start a replacement deciding session',async t=>{
   const {input,root}=setup(t);
   const fixture=await installBatchFixture(root,input.testArgv,(role)=>{
