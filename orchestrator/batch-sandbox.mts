@@ -24,9 +24,8 @@ type RoleResult = ProcessResult & {stop?:Stop};
 const unavailable=(stop:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',stop});
 const REPROMPT='Your previous reply was not one JSON object. Reply with only one JSON object, with no labels, prefixes or prose.';
 const AUTH=/\b401\b|invalid bearer|failed to authenticate|authentication failed|unauthori[sz]ed|invalid (?:x-)?api[ _-]?key|incorrect api key/i;
-const PROVIDER=/unknown error from claude cli|relay [A-Z]+ \S+ rejected/i;
-/** Auth first; otherwise a Pi process that exited non-zero (or reported a relay/CLI error) is a provider failure, not a deadline/transport kill. */
-const failureCode=(r:ProcessResult):StopCode=>AUTH.test(r.stderr)?'provider-auth-failed':typeof r.exit==='number'||PROVIDER.test(r.stderr)?'provider-failed':'unspecified';
+/** Auth first; otherwise a Pi process that exited non-zero is a provider failure, not a deadline/transport kill. */
+const failureCode=(r:ProcessResult):StopCode=>AUTH.test(r.stderr)?'provider-auth-failed':typeof r.exit==='number'?'provider-failed':'unspecified';
 /** One JSON object, optionally preceded by a single bare identifier line of at most 256 characters. */
 function replyJson(stdout:string):string|undefined{
   const text=stdout.trim();
