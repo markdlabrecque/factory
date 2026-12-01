@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { frozenTicketIdentity, type FrozenTicketInput } from './ticket-input.mts';
 import { candidatePack, prospectiveCommit, requestedContext, validateReviewInputs } from './batch-candidate.mts';
-import { proposeImplementation, standardBatchSandbox, type BatchSandbox, type ProcessResult, type ReviewRole, type SendTurn } from './batch-sandbox.mts';
+import { proposeImplementation, standardBatchSandbox, type BatchSandbox, type ProcessResult, type ReviewRole, type RoleResult, type SendTurn, type Stop } from './batch-sandbox.mts';
 import type { EffectiveConfig } from './project-config.mts';
 import { modelForRole } from './model-policy.mts';
 import { resolveTicketModel } from './models.mts';
@@ -40,10 +40,14 @@ export interface AttemptBinding {
 }
 export type ReviewReceipt = {binding: AttemptBinding; role: ReviewRole; invocation: string; followup?:{invocation:string;assessment:string;paths:string[]}; contextHold?:true; verdict: 'approve'|'reject'|'inconclusive'; reason: string};
 export const BATCH_EVIDENCE_VERSION = 'batch-review-v4' as const;
+/** A provider turn that failed and was retried once in the same private session; evidence is the redacted failed turn. */
+export type ProviderRetry = Stop & {role:'implementation'|ReviewRole};
 export interface BatchEvidence {
   version: typeof BATCH_EVIDENCE_VERSION; binding: AttemptBinding;
   tests: {binding: AttemptBinding; argv: string[]; exit: number|null; stdout: string; stderr: string};
   reviews: ReviewReceipt[]; status: 'implementation'|'held'|'approved'|'rework'|'rebuild'|'stopped'; reason: string;
+  /** Omitted when no role retried. Observational only; never an approval input. */
+  providerRetries?: ProviderRetry[];
 }
 function openStore(root: string, readOnly = false) {
   if (!readOnly) mkdirSync(root,{recursive:true,mode:0o700});
@@ -106,11 +110,12 @@ function contextRequest(result:ProcessResult):{assessment:string;paths:unknown}|
     if(parsed && typeof parsed==='object' && Object.hasOwn(parsed,'context'))return {assessment:parsed.assessment,paths:Object.keys(parsed).sort().join(',')==='assessment,context' && typeof parsed.assessment==='string' && parsed.assessment.trim() && parsed.assessment.length<=2000?parsed.context:null};
   } catch { /* Normal verdict parser handles unusable output. */ }
 }
-async function reviewRole(sandbox:BatchSandbox,repo:string,binding:AttemptBinding,role:ReviewRole,initial:string):Promise<ReviewReceipt>{
+async function reviewRole(sandbox:BatchSandbox,repo:string,binding:AttemptBinding,role:ReviewRole,initial:string,retries:ProviderRetry[]):Promise<ReviewReceipt>{
   const invocation=randomUUID(),identity={binding,role,invocation};
+  const noted=async(r:Promise<ProcessResult>)=>{const result:RoleResult=await r;if(result.retry&&!retries.some(x=>x.role===role))retries.push({role,...result.retry});return result};
   const hold={...identity,contextHold:true as const,verdict:'inconclusive' as const,reason:'Unusable optional test-context request or response'};
   const assess=async(send:SendTurn,continuable:boolean):Promise<ReviewReceipt>=>{
-    const first=await send(initial),request=contextRequest(first);
+    const first=await noted(send(initial)),request=contextRequest(first);
     if(!request)return {...identity,...verdict(first)};
     if(!continuable)return hold;
     const deadline=performance.now()+60_000, candidate=binding.candidate;
@@ -122,7 +127,7 @@ async function reviewRole(sandbox:BatchSandbox,repo:string,binding:AttemptBindin
     let timer:ReturnType<typeof setTimeout>|undefined;
     const expired=new Promise<never>((_,reject)=>{timer=setTimeout(()=>reject(Error('Review deadline')),left)});
     try {
-      const result=verdict(await Promise.race([expired,send(prompt,left)]));
+      const result=verdict(await Promise.race([expired,noted(send(prompt,left))]));
       if(performance.now()>deadline||result.verdict==='inconclusive')return {...hold,followup};
       return {...identity,followup,...result};
     } finally {clearTimeout(timer)}
@@ -150,7 +155,7 @@ export async function runStandardBatchMember(input: Omit<BatchAttemptInput,'delt
   if(model.status!=='resolved') throw Error('Unresolved batch implementer model');
   const sandbox=standardBatchSandbox(image,modelForRole(config.AGENT.family,'verification').model,providerCredential,input.signal);
   const scope=JSON.stringify([project,input.batch,ticket]);
-  type Ready={gate:GateInputs;id:string;run:string;requirements:string;destination:string;previous:string|null;base:string;start:string;tip:string};
+  type Ready={gate:GateInputs;id:string;run:string;requirements:string;destination:string;previous:string|null;base:string;start:string;tip:string;retry?:Stop};
   const store=openStore(input.state);
   let ready:Ready|null;
   try {const row=store.prepare('SELECT payload FROM ready_deltas WHERE scope=?').get(scope);ready=row?JSON.parse(String(row.payload)):null}finally{store.close()}
@@ -169,15 +174,16 @@ export async function runStandardBatchMember(input: Omit<BatchAttemptInput,'delt
     if(!ready && (!previous || previous.status==='implementation' || previous.status==='rework')) {
       const feedback=previous?{attempt:previous.binding.attempt,candidate:previous.binding.candidate,reason:previous.reason,tests:{exit:previous.tests.exit,stdout:previous.tests.stdout,stderr:previous.tests.stderr},reviews:previous.reviews.map(({role,verdict,reason})=>({role,verdict,reason}))}:null;
       const task=prompt+'\nHost proposal input:\n'+JSON.stringify({start:tip,feedback});
-      const revised=await proposeImplementation(input.repo,image,tip,model.model,providerCredential,task,input.signal);
+      let retry:Stop|undefined;
+      const revised=await proposeImplementation(input.repo,image,tip,model.model,providerCredential,task,input.signal,r=>{retry=r});
       input.signal?.throwIfAborted();
       // Persist the exact immutable result before sampling another head.
-      ready={gate:checks,id:randomUUID(),run:input.run,requirements:input.ticket.hash,destination:input.destination,previous:previous?.binding.attempt??null,base,start:tip,tip:revised};
+      ready={gate:checks,id:randomUUID(),run:input.run,requirements:input.ticket.hash,destination:input.destination,previous:previous?.binding.attempt??null,base,start:tip,tip:revised,...(retry?{retry}:{})};
       const db=openStore(input.state);try{db.prepare('INSERT INTO ready_deltas VALUES(?,?)').run(scope,JSON.stringify(ready))}finally{db.close()}
     }
     if(ready)tip=ready.tip;
     previous=await evaluateAttempt({...input,...checks,expectedHead:current.head,deltaBase:base,deltaTip:tip,testArgv:checks.argv,testPaths:checks.paths},
-      sandbox,{ready:ready?.id});
+      sandbox,{ready:ready?.id,retry:ready?.retry});
     ready=null;
     if(!['implementation','rework','rebuild'].includes(previous.status)) return previous;
   }
@@ -186,7 +192,7 @@ export async function runStandardBatchMember(input: Omit<BatchAttemptInput,'delt
 export async function runBatchAttempt(input: BatchAttemptInput, sandbox: BatchSandbox): Promise<BatchEvidence> {
   return evaluateAttempt(input,sandbox);
 }
-async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,member?:{ready?:string}):Promise<BatchEvidence> {
+async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,member?:{ready?:string;retry?:Stop}):Promise<BatchEvidence> {
   const {repo,state,batch,destination,run,deltaBase,deltaTip,signal} = input;
   signal?.throwIfAborted();
   let expectedHead=input.expectedHead;
@@ -255,6 +261,7 @@ async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,memb
     const completed=typeof observed?.exit==='number' && Number.isInteger(observed.exit) && observed.exit>=0 && observed.exit<=255 && typeof observed.stdout==='string' && typeof observed.stderr==='string';
     const tests = {binding,argv:testArgv,exit:completed?observed.exit:null,stdout:typeof observed?.stdout==='string'?observed.stdout.slice(-32768):'',stderr:typeof observed?.stderr==='string'?observed.stderr.slice(-32768):''};
     let reviews: ReviewReceipt[] = [], missingMaterial=false;
+    const retries: ProviderRetry[] = member?.retry?[{role:'implementation',...member.retry}]:[];
     const passed = tests.exit === 0;
     if (passed && !signal?.aborted) {
       try {
@@ -267,7 +274,7 @@ async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,memb
         if (Object.values(prompts).some(p=>Buffer.byteLength(p)>8*1024*1024)) throw Error('Review prompt exceeds limit');
         const current=await input.observeHead().catch(()=>({kind:'unknown' as const,head:''}));
         if(current.kind!=='owned'||current.head!==expectedHead)beforeLaunch=current;
-        else if(!signal?.aborted) reviews = await Promise.all((['test','code'] as const).map(role=>reviewRole(sandbox,repo,binding,role,prompts[role])));
+        else if(!signal?.aborted) reviews = await Promise.all((['test','code'] as const).map(role=>reviewRole(sandbox,repo,binding,role,prompts[role],retries)));
       } catch { missingMaterial=true; }
     }
     const final = beforeLaunch ?? await input.observeHead().catch(() => ({kind:'unknown',head:''}));
@@ -277,7 +284,7 @@ async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,memb
       : tests.exit===null ? {status:'held',reason:'Host could not observe completion of the configured test process'}
       : missingMaterial ? {status:'held',reason:'Exact review material missing, unrepresentable or over limit'}
       : classifyBatchReview(passed,reviews,rejected);
-    const result: BatchEvidence = {version:BATCH_EVIDENCE_VERSION,binding,tests,reviews,...outcome};
+    const result: BatchEvidence = {version:BATCH_EVIDENCE_VERSION,binding,tests,reviews,...outcome,...(retries.length?{providerRetries:retries}:{})};
     db.prepare('UPDATE attempts SET rejected=?,result=? WHERE id=? AND result IS NULL').run(Number(['rework','stopped'].includes(outcome.status)),JSON.stringify(result),attempt);
     return result;
   } finally { db.close(); }

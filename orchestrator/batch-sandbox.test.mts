@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { installBatchFixture } from './fixtures/batch-review.mts';
-import { proposeImplementation, redactTail } from './batch-sandbox.mts';
+import { proposeImplementation, redactTail, type Stop } from './batch-sandbox.mts';
 
 type Step = {stdout:string;stderr?:string;corruptHistory?:boolean} | {exit:number;stderr:string;corruptHistory?:boolean};
 const IMAGE='sha256:'+'a'.repeat(64), SECRET='fixture-credential-value-0123456789abcdef';
@@ -37,7 +37,7 @@ const prior=fs.readFileSync(file,'utf8').trim().split('\\n').length-1;
 if(step.corruptHistory)fs.appendFileSync(file,'invalid history\\n');
 process.stderr.write(step.stderr??'');process.stdout.write(step.stdout);`);chmodSync(pi,0o700);
   const start=git('rev-parse','HEAD');
-  return {git,start,run:()=>proposeImplementation(repo,IMAGE,start,'openai/fixture',()=>SECRET,'# Implement\nTicket'),
+  return {git,start,run:(onRetry?:(retry:Stop)=>void)=>proposeImplementation(repo,IMAGE,start,'openai/fixture',()=>SECRET,'# Implement\nTicket',undefined,onRetry),
     prompts:()=>readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s).prompt as string)};
 }
 const edit={stdout:JSON.stringify({tool:'edit',args:{edits:[{path:'docs/hello.md',content:'hello\n'}]}})};
@@ -138,14 +138,18 @@ const relay=`[pi-claude-subscription] relay POST /v1/messages rejected: one Mess
 test('a provider failure mid-session is retried once from the last validated history and the proposal proceeds',async t=>{
   const list={stdout:JSON.stringify({tool:'list',args:{side:'candidate',path:'docs'}})};
   const r=await implementer(t,[list,{exit:1,stderr:relay,corruptHistory:true},edit,{stdout:'{"done":true}'}]);
-  const tip=await r.run();
+  const retries:Stop[]=[];const tip=await r.run(x=>retries.push(x));
   assert.equal(r.git('show',`${tip}:docs/hello.md`),'hello');
+  assert.equal(retries.length,1,'a successful proposal still reports its retried failure');
+  assert.equal(retries[0].code,'provider-failed');assert.match(retries[0].stderr,/Unknown error from Claude CLI$/);
+  assert(!JSON.stringify(retries).includes(SECRET),'retry evidence is redacted');
   const prompts=r.prompts();assert.equal(prompts.length,4);assert.equal(prompts[2],prompts[1],'the failed turn is resent unchanged');
 });
 
 test('a provider failure on the first turn is retried; a second failure stops as provider-failed with redacted evidence',async t=>{
   const recovered=await implementer(t,[{exit:1,stderr:relay},edit,{stdout:'{"done":true}'}]);
-  assert.notEqual(await recovered.run(),recovered.start);
+  const retries:Stop[]=[];assert.notEqual(await recovered.run(x=>retries.push(x)),recovered.start);
+  assert.deepEqual(retries.map(x=>x.code),['provider-failed']);
 
   const r=await implementer(t,[{exit:1,stderr:relay},{exit:2,stderr:relay}]);
   const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
@@ -153,4 +157,10 @@ test('a provider failure on the first turn is retried; a second failure stops as
   assert.equal(r.prompts().length,2);
   assert.match(error.message,/^Implementation proposal unavailable \(provider-failed\); stderr: ".*Unknown error from Claude CLI"$/);
   assert(!error.message.includes(SECRET));
+});
+
+test('a proposal without a provider failure reports no retry',async t=>{
+  const r=await implementer(t,[edit,{stdout:'{"done":true}'}]);
+  const retries:Stop[]=[];assert.notEqual(await r.run(x=>retries.push(x)),r.start);
+  assert.deepEqual(retries,[]);
 });

@@ -347,3 +347,16 @@ test('failed tests, missing role, reused session and inconclusive verdicts canno
   const codeReject=receipt('code','b','reject');assert.equal(classifyBatchReview(true,[t,codeReject],0).status,'rework');
   assert.equal(classifyBatchReview(true,[t,codeReject],2).status,'stopped');
 });
+
+test('a reviewer provider retry is persisted on the attempt evidence; no retry leaves no record',async t=>{
+  for(const retried of [true,false]){
+    const {input}=setup(t);
+    const retry={code:'provider-failed' as const,reply:'',stderr:'relay rejected token [redacted] Unknown error from Claude CLI'};
+    const r=await runBatchAttempt(input,{test:async()=>({exit:0,stdout:'',stderr:''}),
+      review:async role=>({exit:0,stdout:JSON.stringify(approval),stderr:'',...(retried&&role==='code'?{retry}:{})})});
+    assert.equal(r.status,'approved');
+    const stored=readBatchEvidence(input.state,r.binding.attempt)!;
+    if(retried)assert.deepEqual(stored.providerRetries,[{role:'code',...retry}]);
+    else assert.equal(Object.hasOwn(stored,'providerRetries'),false);
+  }
+});
