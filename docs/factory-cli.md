@@ -112,7 +112,7 @@ This repository's `.factory/factory.toml` selects the `anthropic` family (Claude
 3. Build the gate image once. Factory never builds or pulls it on the batch path: `docker build -t sandcastle-factory --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) .factory`.
 4. Make sure host Pi lists the subscription models: `pi --offline --no-extensions -e ~/.pi/agent/extensions/pi-claude-subscription/index.ts --list-models pi-claude-subscription`.
 5. Export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that runs the batch. Never put it in `factory.toml`.
-6. Write a tiny docs-only ticket whose description contains `**Model tier:** small`. A missing or invalid tier holds before dispatch.
+6. Write a tiny docs-only ticket whose description contains `**Model tier:** small`. A missing tier defaults to Mid (Sonnet); an invalid or conflicting tier holds before dispatch.
 7. Run `factory batch submit <project> <ticket>`. Keep the batch ID it prints to stderr.
 8. If a member holds, read `outcomes[].reason` in the stdout JSON and fix that cause. Run `factory batch resume <project> <batch-id>`; never submit again.
 9. Success is `status: handed-off`, with the member showing `gate: approved`, `git: landed` and `tracker: complete`. The commit is on `factory/batch/<uuid>`.
