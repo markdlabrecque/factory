@@ -45,6 +45,15 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
   const row=(iid:number)=>rows().find(r=>r.iid===String(iid));
   const prerequisites=new Map<number,number[]>();
   const report=(iid:number,status:string,reason:string,reasonCode?:Reason)=>{
+    if(status==='stopped') {
+      if(!reasonCode) {
+        try {
+          const previous=JSON.parse(readBoundedText(join(store,`selection-${iid}.json`),4<<20,'batch selection'));
+          if(previous.batch===id && previous.iid===iid && previous.status==='stopped' && REASONS.includes(previous.reasonCode)) reasonCode=previous.reasonCode;
+        } catch {}
+      }
+      reasonCode??='unspecified';
+    }
     writeDurable(join(store,`selection-${iid}.json`),JSON.stringify({batch:id,iid,status,reason,...(reasonCode?{reasonCode}:{}),prerequisites:prerequisites.get(iid)??[],nextAction:status==='held'?'Inspect the blocker or admission fence, then repeat this batch pass':status==='waiting'?'Reconcile delivery; approval alone cannot unblock dependants':status==='stopped'?'Inspect the stopped attempt without deleting its evidence':null,at:new Date().toISOString()})+'\n');
     log(`#${iid} ${status}: ${reason}`);
   };
@@ -159,6 +168,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
             const key=keyFor(String(iid),tracker.project), r=row(iid);
             if(tx.state.claims[key]?.token!==token || r?.claim!==token || r.batchMember?.id!==id) throw Error('Batch claim changed; reconcile without replay');
             const stage=completed?'done':evidence?.status==='approved'?'waiting':'stopped';
+            if(stage==='stopped') code??='unspecified';
             writeRecord(dir,key,{...r,stage,claim:undefined,note:reason,updatedAt:new Date().toISOString(),batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},undefined,code);
             delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code);
           });

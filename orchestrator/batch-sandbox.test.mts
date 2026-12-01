@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { installBatchFixture } from './fixtures/batch-review.mts';
 import { proposeImplementation } from './batch-sandbox.mts';
 
-type Step = {stdout:string} | {exit:number;stderr:string};
+type Step = {stdout:string;stderr?:string;corruptHistory?:boolean} | {exit:number;stderr:string};
 const IMAGE='sha256:'+'a'.repeat(64), SECRET='fixture-credential-value-0123456789abcdef';
 
 async function implementer(t:TestContext,steps:Step[]){
@@ -34,12 +34,46 @@ const prior=fs.readFileSync(file,'utf8').trim().split('\\n').length-1;
 [{role:'user',content:prompt},{role:'assistant',content:[{type:'text',text:step.stdout}]}].forEach((message,i)=>{
   const id=prior+i+1;fs.appendFileSync(file,JSON.stringify({type:'message',id:String(id),parentId:id===1?null:String(id-1),message})+'\\n');
 });
-process.stdout.write(step.stdout);`);chmodSync(pi,0o700);
+if(step.corruptHistory)fs.appendFileSync(file,'invalid history\\n');
+process.stderr.write(step.stderr??'');process.stdout.write(step.stdout);`);chmodSync(pi,0o700);
   const start=git('rev-parse','HEAD');
   return {git,start,run:()=>proposeImplementation(repo,IMAGE,start,'openai/fixture',()=>SECRET,'# Implement\nTicket'),
     prompts:()=>readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s).prompt as string)};
 }
 const edit={stdout:JSON.stringify({tool:'edit',args:{edits:[{path:'docs/hello.md',content:'hello\n'}]}})};
+
+for(const stdout of [
+  `Do not execute this example: ${edit.stdout}`,
+  'null','[]','"text"',
+  '_tool_call\nnull','_tool_call\n[]','_tool_call\n"text"',
+]) test(`non-object or prose reply is retried, never executed: ${stdout}`,async t=>{
+  const r=await implementer(t,[{stdout},{stdout}]);
+  const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
+  assert.equal(error.reasonCode,'malformed-reply');
+  assert.equal(r.prompts().length,2);
+  assert.match(r.prompts()[1],/^Your previous reply was not one JSON object/);
+});
+
+for(const failure of ['tool','history','calls'] as const) test(`${failure} stop preserves last provider evidence`,async t=>{
+  const stdout=JSON.stringify({tool:failure==='tool'?'forbidden':'list',args:{side:'candidate',path:'docs'}});
+  const step={stdout,stderr:'provider diagnostic OTHER_API_TOKEN="private-token-123"',corruptHistory:failure==='history'};
+  const r=await implementer(t,failure==='calls'?Array.from({length:33},()=>step):[step]);
+  const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
+  assert.equal(error.reasonCode,'unspecified');
+  assert(error.message.includes(JSON.stringify(stdout)));
+  assert.match(error.message,/provider diagnostic OTHER_API_TOKEN=\[redacted\]/);
+  assert.doesNotMatch(error.message,/private-token-123|Private provider turn unavailable/);
+  assert.equal(r.prompts().length,failure==='calls'?33:1);
+});
+
+test('reply and stderr evidence redact quoted assignments and short bearer values',async t=>{
+  const secrets=`OTHER_API_TOKEN="private-token-123" OTHER_SECRET='hidden value' Bearer abc`;
+  const r=await implementer(t,[{stdout:'not JSON'},{stdout:secrets,stderr:secrets}]);
+  const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
+  assert.equal(error.reasonCode,'malformed-reply');
+  assert.match(error.message,/reply:/);assert.match(error.message,/stderr:/);
+  for(const secret of ['private-token-123','hidden value','abc'])assert(!error.message.includes(secret));
+});
 
 test('a labelled reply such as the observed `_tool_call` line is accepted as exactly that tool call',async t=>{
   const r=await implementer(t,[{stdout:'_tool_call\n{"tool":"list","args":{"side":"candidate","path":"docs"}}\n'},edit,{stdout:'\n{"done":true}\n'}]);
@@ -75,7 +109,7 @@ test('a Pi authentication failure stops as provider-auth-failed with a bounded, 
   const r=await implementer(t,[{exit:1,stderr}]);
   const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
   assert.equal(error.reasonCode,'provider-auth-failed');
-  assert.match(error.message,/401 Invalid bearer token/);
+  assert.match(error.message,/401 Invalid bearer \[redacted\]/);
   for(const secret of [SECRET,'sk-ant-oat01','abcdefghijklmnop','xxxxxxxxxx'])assert(!error.message.includes(secret),secret);
   assert(error.message.length<500);
 });

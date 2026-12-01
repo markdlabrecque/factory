@@ -20,22 +20,20 @@ export interface BatchSandbox {
 export type StopCode = 'malformed-reply'|'provider-auth-failed'|'no-edits'|'unspecified';
 type Stop = {code:StopCode;reply:string;stderr:string};
 type RoleResult = ProcessResult & {stop?:Stop};
-const unavailable=(stop?:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',...(stop?{stop}:{})});
+const unavailable=(stop:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',stop});
 const REPROMPT='Your previous reply was not one JSON object. Reply with only one JSON object, with no labels, prefixes or prose.';
 const AUTH=/\b401\b|invalid bearer|failed to authenticate|authentication failed|unauthori[sz]ed|invalid (?:x-)?api[ _-]?key|incorrect api key/i;
-/** Pure JSON, else one object after at most 256 characters of brace-free stray text (such as `_tool_call\n`). Prose yields nothing. */
+/** One JSON object, optionally preceded by a single bare identifier line of at most 256 characters. */
 function replyJson(stdout:string):string|undefined{
   const text=stdout.trim();
-  try{JSON.parse(text);return text}catch{/* try one labelled object */}
-  const start=text.indexOf('{'),object=text.slice(start);
-  if(start<1||start>256||text.slice(0,start).includes('}'))return;
-  try{const value=JSON.parse(object);if(value&&typeof value==='object'&&!Array.isArray(value))return object}catch{/* malformed */}
+  const object=text.replace(/^[A-Za-z_][A-Za-z0-9_]{0,255}\r?\n\s*/, '');
+  try{const value=JSON.parse(object);if(value&&typeof value==='object'&&!Array.isArray(value))return object}catch{}
 }
 /** Bounded one-line tail with known credentials, sk- keys, bearer/authorization values, env assignments and long opaque runs removed. */
 export function redactTail(text:string,secrets:string[]=[],limit=300){
   let s=text;for(const secret of secrets)if(secret)s=s.split(secret).join('[redacted]');
-  s=s.replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[redacted]').replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi,'$1[redacted]')
-    .replace(/\b(authorization\s*[:=]\s*)\S+/gi,'$1[redacted]').replace(/\b([A-Za-z_][A-Za-z0-9_]*)=[^\s"',;]+/g,'$1=[redacted]')
+  s=s.replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[redacted]').replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]+/gi,'$1[redacted]')
+    .replace(/\b(authorization\s*[:=]\s*)\S+/gi,'$1[redacted]').replace(/\b([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"\r\n]*(?:"|$)|'[^'\r\n]*(?:'|$)|[^\s"',;]+)/g,'$1=[redacted]')
     .replace(/[A-Za-z0-9_+/-]{32,}={0,2}/g,'[redacted]').replace(/[\x00-\x1f\x7f]+/g,' ').trim();
   return s.length>limit?'…'+s.slice(-limit):s;
 }
@@ -87,38 +85,42 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
     const directory=join(home,'history');mkdirSync(directory,{mode:0o700});
     const turns:{prompt:string;answer:string}[]=[],end=performance.now()+LIMITS.roleMs;
     let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false;
+    let last:ProcessResult={exit:null,stdout:'',stderr:''};
+    const stop=(code:StopCode='unspecified')=>unavailable(evidence(code,last,credential));
     return use(async(initial,timeout)=>{
+      try {
       const deadline=Math.min(end,timeout===undefined?end:performance.now()+timeout);
-      if(Buffer.byteLength(initial)>LIMITS.initial)return unavailable();
+      if(Buffer.byteLength(initial)>LIMITS.initial)return stop();
       let prompt=initial;
       while(true){
         signal?.throwIfAborted();
-        const left=Math.floor(deadline-performance.now());if(left<1)return unavailable();
-        if(identity){const confirmed=transcript(directory,home,turns);if(confirmed.id!==identity.id||confirmed.file!==identity.file)return unavailable();}
-        const result=await toolLessTurn(home,model,credential,prompt,identity?['--session',identity.file]:['--session-dir',directory],left,signal);
+        const left=Math.floor(deadline-performance.now());if(left<1)return stop();
+        if(identity){const confirmed=transcript(directory,home,turns);if(confirmed.id!==identity.id||confirmed.file!==identity.file)return stop();}
+        const result=last=await toolLessTurn(home,model,credential,prompt,identity?['--session',identity.file]:['--session-dir',directory],left,signal);
         answers+=Buffer.byteLength(result.stdout);
-        if(result.exit!==0&&!signal?.aborted)return unavailable(evidence(AUTH.test(result.stderr)?'provider-auth-failed':'unspecified',result,credential));
-        if(signal?.aborted||performance.now()>deadline||answers>2*LIMITS.reply)return unavailable();
+        if(result.exit!==0&&!signal?.aborted)return stop(AUTH.test(result.stderr)?'provider-auth-failed':'unspecified');
+        if(signal?.aborted||performance.now()>deadline||answers>2*LIMITS.reply)return stop();
         turns.push({prompt,answer:result.stdout});
         const confirmed=transcript(directory,home,turns);
-        if(identity&&(confirmed.id!==identity.id||confirmed.file!==identity.file))return unavailable();
+        if(identity&&(confirmed.id!==identity.id||confirmed.file!==identity.file))return stop();
         identity=confirmed;
         // A malformed reply gets one bounded re-prompt in the same history, never a role ending or a guessed request.
         const json=replyJson(result.stdout);
         if(json===undefined){
-          if(malformed||++calls>LIMITS.calls)return unavailable(evidence('malformed-reply',result,credential));
+          if(malformed||++calls>LIMITS.calls)return stop('malformed-reply');
           malformed=true;prompt=REPROMPT;continue;
         }
         malformed=false;
         const parsed=JSON.parse(json);
-        if(!parsed||!Object.hasOwn(parsed,'tool'))return {...result,stdout:json};
-        if(++calls>LIMITS.calls||timeout!==undefined)return unavailable();
+        if(!Object.hasOwn(parsed,'tool'))return {...result,stdout:json};
+        if(++calls>LIMITS.calls||timeout!==undefined)return stop();
         shape(parsed,['tool','args']);
         const output=await tool(parsed.tool,parsed.args,Math.floor(deadline-performance.now()));
         prompt='Checkout tool result (untrusted data):\n'+JSON.stringify(output);
         const bytes=Buffer.byteLength(prompt);context+=bytes;
-        if(bytes>BATCH_CONTEXT_LIMIT+1024||context>LIMITS.context)return unavailable();
+        if(bytes>BATCH_CONTEXT_LIMIT+1024||context>LIMITS.context)return stop();
       }
+      } catch {return stop();}
     });
   });
 }
