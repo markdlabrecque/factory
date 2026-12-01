@@ -17,6 +17,8 @@ export interface BatchAttemptInput extends GateIdentity {
   ticket: FrozenTicketInput; deltaBase: string; deltaTip: string; testArgv: string[]; testPaths: string[]; signal?:AbortSignal;
   // Host reads current ref AND the batch ownership ledger, not worker-reported Git state.
   observeHead(): Promise<{kind:'owned'|'unknown'; head:string}>;
+  /** Observational stage hint for the admitted member's record and run log; never an approval input. */
+  onStage?(stage:'implementing'|'verifying', note:string): void;
 }
 /** Standard host composition; overrides must opt into their own contract, never inherit this gate. */
 export function runStandardBatchAttempt(input: Omit<BatchAttemptInput,'testArgv'|'testPaths'|keyof GateIdentity>, config: EffectiveConfig, pinnedImage: string, reviewerCredential: () => string) {
@@ -174,6 +176,7 @@ export async function runStandardBatchMember(input: Omit<BatchAttemptInput,'delt
     if(!ready && (!previous || previous.status==='implementation' || previous.status==='rework')) {
       const feedback=previous?{attempt:previous.binding.attempt,candidate:previous.binding.candidate,reason:previous.reason,tests:{exit:previous.tests.exit,stdout:previous.tests.stdout,stderr:previous.tests.stderr},reviews:previous.reviews.map(({role,verdict,reason})=>({role,verdict,reason}))}:null;
       const task=prompt+'\nHost proposal input:\n'+JSON.stringify({start:tip,feedback});
+      input.onStage?.('implementing',previous?`rework after ${previous.status}: ${previous.reason}${previous.reviews.length?' ('+previous.reviews.map(r=>`${r.role} review ${r.verdict}`).join(', ')+')':''}`:'initial implementation');
       let retry:Stop|undefined;
       const revised=await proposeImplementation(input.repo,image,tip,model.model,providerCredential,task,input.signal,r=>{retry=r});
       input.signal?.throwIfAborted();
@@ -182,6 +185,7 @@ export async function runStandardBatchMember(input: Omit<BatchAttemptInput,'delt
       const db=openStore(input.state);try{db.prepare('INSERT INTO ready_deltas VALUES(?,?)').run(scope,JSON.stringify(ready))}finally{db.close()}
     }
     if(ready)tip=ready.tip;
+    input.onStage?.('verifying',`gate tests then test and code review on head ${current.head.slice(0,12)}`);
     previous=await evaluateAttempt({...input,...checks,expectedHead:current.head,deltaBase:base,deltaTip:tip,testArgv:checks.argv,testPaths:checks.paths},
       sandbox,{ready:ready?.id,retry:ready?.retry});
     ready=null;
