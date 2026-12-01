@@ -99,6 +99,14 @@ test('exit/timeout/cancellation/transport uncertainty and cleanup are independen
   assert.throws(() => classifyDockerResult(result, hash('f'), 1024), /different/);
   assert.throws(() => classifyDockerResult({ ...result, output: { ...output, capturedBytes: 1025 } }, binding, 1024), /bounded output/);
 });
+test('missing or non-object command outcome is a contract error, not a TypeError', () => {
+  const binding = makeDockerExecutionSpec(request()).bindingDigest;
+  const output = { capturedBytes: 8, truncated: false, requiredEvidenceLost: false };
+  for (const command of [null, undefined, 'exit', ['exit'], 0]) {
+    assert.throws(() => classifyDockerResult({ bindingDigest: binding, command, cleanup: { kind: 'confirmed-absent' }, output } as any, binding, 1024),
+      (error: unknown) => error instanceof Error && !(error instanceof TypeError) && /command outcome: expected a data table/.test(error.message));
+  }
+});
 function image(): ImageCapabilityObservation {
   return { imageId: 'sha256:' + hash('3'), invocationNonce: 'fresh', probeDigest: hash('b'), exitCode: 0, uid: 1000, gid: 1000,
     platform: 'linux/amd64', piVersion: '1.5.2', tools: ['read', 'write', 'edit', 'bash', 'grep', 'find', 'ls'],

@@ -139,7 +139,8 @@ export function classifyDockerResult(result: ExecutionResult, expectedBinding: s
   table(result, ['bindingDigest', 'command', 'cleanup', 'output'], 'execution result');
   need(digest(expectedBinding) && result.bindingDigest === expectedBinding, 'Result belongs to a different execution binding');
   need(Number.isSafeInteger(outputLimitBytes) && outputLimitBytes > 0 && outputLimitBytes <= 16 * 1024 ** 2, 'Invalid captured-output limit');
-  table(result.command, result.command.kind === 'exit' ? ['kind', 'code'] : ['kind'], 'command outcome');
+  // A missing/non-object command must fail the contract check, not throw a TypeError on property access.
+  table(result.command, (result.command as any)?.kind === 'exit' ? ['kind', 'code'] : ['kind'], 'command outcome');
   table(result.cleanup, ['kind'], 'cleanup outcome');
   need(['exit', 'timeout', 'cancelled', 'transport-lost', 'unknown'].includes(result.command.kind), 'Unknown command outcome');
   if (result.command.kind === 'exit') need(Number.isSafeInteger(result.command.code) && result.command.code >= 0 && result.command.code <= 255, 'Invalid known exit');
