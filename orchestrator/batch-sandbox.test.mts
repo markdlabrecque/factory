@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { installBatchFixture } from './fixtures/batch-review.mts';
-import { proposeImplementation } from './batch-sandbox.mts';
+import { proposeImplementation, redactTail } from './batch-sandbox.mts';
 
 type Step = {stdout:string;stderr?:string;corruptHistory?:boolean} | {exit:number;stderr:string};
 const IMAGE='sha256:'+'a'.repeat(64), SECRET='fixture-credential-value-0123456789abcdef';
@@ -73,6 +73,24 @@ test('reply and stderr evidence redact quoted assignments and short bearer value
   assert.equal(error.reasonCode,'malformed-reply');
   assert.match(error.message,/reply:/);assert.match(error.message,/stderr:/);
   for(const secret of ['private-token-123','hidden value','abc'])assert(!error.message.includes(secret));
+});
+
+test('evidence tails redact serialized assignments without hiding later diagnostics',()=>{
+  for(const assignment of [
+    'OTHER_API_TOKEN="private-token-123"',
+    "OTHER_SECRET='private-token-123'",
+    String.raw`OTHER_SECRET=\'private-token-123\'`,
+    String.raw`OTHER_API_TOKEN="private-token-123\"hidden-suffix"`,
+    'OTHER_SECRET=private-token-123',
+  ]) {
+    const reply=JSON.stringify({tool:'run',args:{argv:['sh','-c',assignment+' true']}});
+    for(const input of [assignment,reply,JSON.stringify(reply)]) {
+      const tail=redactTail(input+'\n401 diagnostic');
+      assert.doesNotMatch(tail,/private-token-123|hidden-suffix/);
+      assert.match(tail,/\[redacted\]/);
+      assert.match(tail,/401 diagnostic$/);
+    }
+  }
 });
 
 test('a labelled reply such as the observed `_tool_call` line is accepted as exactly that tool call',async t=>{

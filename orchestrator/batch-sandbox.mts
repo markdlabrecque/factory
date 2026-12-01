@@ -33,7 +33,7 @@ function replyJson(stdout:string):string|undefined{
 export function redactTail(text:string,secrets:string[]=[],limit=300){
   let s=text;for(const secret of secrets)if(secret)s=s.split(secret).join('[redacted]');
   s=s.replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[redacted]').replace(/\b(bearer\s+)[A-Za-z0-9._~+/=-]+/gi,'$1[redacted]')
-    .replace(/\b(authorization\s*[:=]\s*)\S+/gi,'$1[redacted]').replace(/\b([A-Za-z_][A-Za-z0-9_]*)=(?:"[^"\r\n]*(?:"|$)|'[^'\r\n]*(?:'|$)|[^\s"',;]+)/g,'$1=[redacted]')
+    .replace(/\b(authorization\s*[:=]\s*)\S+/gi,'$1[redacted]').replace(/\b([A-Za-z_][A-Za-z0-9_]*)=(?:(\\*["'])[^\r\n]*?(?:(?<!\\)\2|$)|[^\s"',;]+)/gm,'$1=[redacted]')
     .replace(/[A-Za-z0-9_+/-]{32,}={0,2}/g,'[redacted]').replace(/[\x00-\x1f\x7f]+/g,' ').trim();
   return s.length>limit?'…'+s.slice(-limit):s;
 }
