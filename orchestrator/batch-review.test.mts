@@ -179,6 +179,22 @@ test('assembled standard member runs its implementer and both role verdicts with
   }
 });
 
+test('an implementer provider retry reaches the persisted attempt evidence redacted',async t=>{
+  const {input,root}=setup(t,true),{testArgv,testPaths,deltaTip,deltaBase,...member}=input;
+  const fixture=await installBatchFixture(root,testArgv,()=>approval,`
+    console.log(JSON.stringify({edits:[{path:'api.cjs',content:'module.exports=1'}]}));`);
+  const path=process.env.PATH;process.env.PATH=fixture.bin+':'+path;t.after(()=>{process.env.PATH=path;fixture.close()});
+  writeFileSync(join(fixture.bin,'provider-fail-once'),'implementer');
+  writeFileSync(join(root,'factory.toml'),readFileSync(new URL('./factory.personal.toml',import.meta.url),'utf8')
+    .replace('[ci]',`[ci]\nbatch_test_argv = ${JSON.stringify(testArgv)}\nbatch_test_paths = ${JSON.stringify(testPaths)}`));
+  const receipt=await runStandardBatchMember(member,loadTomlConfig(root),'sha256:'+'a'.repeat(64),()=> 'fixture-only');
+  assert.equal(receipt.status,'approved');
+  const stored=readBatchEvidence(input.state,receipt.binding.attempt)!;
+  assert.deepEqual(stored.providerRetries,[{role:'implementation',code:'provider-failed',reply:'',
+    stderr:'[pi-claude-subscription] relay POST /v1/messages rejected token [redacted] Unknown error from Claude CLI'}]);
+  assert(!JSON.stringify(stored).includes('fixture-only'),'stored retry evidence is redacted');
+});
+
 test('loss of the initial private assessment cannot start a replacement deciding session',async t=>{
   const {input,root}=setup(t);
   const fixture=await installBatchFixture(root,input.testArgv,(role)=>{
@@ -346,4 +362,17 @@ test('failed tests, missing role, reused session and inconclusive verdicts canno
   assert.equal(classifyBatchReview(false,[t,c],0).status,'implementation');
   const codeReject=receipt('code','b','reject');assert.equal(classifyBatchReview(true,[t,codeReject],0).status,'rework');
   assert.equal(classifyBatchReview(true,[t,codeReject],2).status,'stopped');
+});
+
+test('a reviewer provider retry is persisted on the attempt evidence; no retry leaves no record',async t=>{
+  for(const retried of [true,false]){
+    const {input}=setup(t);
+    const retry={code:'provider-failed' as const,reply:'',stderr:'relay rejected token [redacted] Unknown error from Claude CLI'};
+    const r=await runBatchAttempt(input,{test:async()=>({exit:0,stdout:'',stderr:''}),
+      review:async role=>({exit:0,stdout:JSON.stringify(approval),stderr:'',...(retried&&role==='code'?{retry}:{})})});
+    assert.equal(r.status,'approved');
+    const stored=readBatchEvidence(input.state,r.binding.attempt)!;
+    if(retried)assert.deepEqual(stored.providerRetries,[{role:'code',...retry}]);
+    else assert.equal(Object.hasOwn(stored,'providerRetries'),false);
+  }
 });

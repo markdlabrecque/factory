@@ -107,14 +107,14 @@ Use `cli/src/batch-delivery.mts:readBatchDelivery(paths, {project,batch,ticket})
 
 This repository's `.factory/factory.toml` selects the `anthropic` family (Claude subscription) and a fast, offline batch gate test (`node --test orchestrator/docker-contract.test.mts`, paths `orchestrator`). To run one real ticket:
 
-1. From this checkout, run `factory install`. It needs network access for the private runtime's `npm ci`.
+1. From this checkout, run `factory install`. It needs network access for the private runtime's `npm ci`. It also enables and starts the `factory-board.service` user unit, serving the Board on http://127.0.0.1:4444; `factory uninstall` stops and removes it.
 2. Register the checkout with `factory project add .`, then run `factory doctor --project <name>`.
 3. Build the gate image once. Factory never builds or pulls it on the batch path: `docker build -t sandcastle-factory --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) .factory`.
 4. Make sure host Pi lists the subscription models: `pi --offline --no-extensions -e ~/.pi/agent/extensions/pi-claude-subscription/index.ts --list-models pi-claude-subscription`.
-5. Export `CLAUDE_CODE_OAUTH_TOKEN` in the shell that runs the batch. Never put it in `factory.toml`.
+5. Store the Claude token in a private file (`chmod 600`) and pass it only to the submit command, for example `CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.factory-claude-token)" factory batch submit …`. Do not export it in your shell profile or put it in `factory.toml`. Use the same pattern for `factory batch resume`.
 6. Write a tiny docs-only ticket whose description contains `**Model tier:** small`. A missing tier defaults to Mid (Sonnet); an invalid or conflicting tier holds before dispatch.
 7. Run `factory batch submit <project> <ticket>`. Keep the batch ID it prints to stderr.
-8. If a member holds, read `outcomes[].reason` in the stdout JSON and fix that cause. Run `factory batch resume <project> <batch-id>`; never submit again.
+8. If a member holds, read `outcomes[].reason` in the stdout JSON and fix that cause. Run `factory batch resume <project> <batch-id>`; never submit again. A **stopped** member is terminal for its batch: `batch resume` does not retry it. To try that work again, write a fresh ticket and submit a new batch.
 9. Success is `status: handed-off`, with the member showing `gate: approved`, `git: landed` and `tracker: complete`. The commit is on `factory/batch/<uuid>`.
 10. Review that branch and merge it yourself. Factory does not merge it onward.
 

@@ -62,6 +62,8 @@ export async function installBatchFixture(root:string,testArgv:string[],decide:(
       const history=fs.readFileSync(file,'utf8').trim().split('\\n').slice(1).map(JSON.parse),original=history[0]?.message.content??prompt;
       const entry=original.startsWith('# Implement')?'implementer':'reviewer',role=original.startsWith('# Independent test review')?'test':'code';
       assert(!original.includes('LARGE_IRRELEVANT'));
+      const failOnce=${JSON.stringify(join(bin,'provider-fail-once'))};
+      if(initial&&fs.existsSync(failOnce)&&fs.readFileSync(failOnce,'utf8')===entry){fs.unlinkSync(failOnce);process.stderr.write('[pi-claude-subscription] relay POST /v1/messages rejected token '+process.env[subscription?'CLAUDE_CODE_OAUTH_TOKEN':'OPENAI_API_KEY']+'\\nUnknown error from Claude CLI');process.exit(1)}
       fs.appendFileSync(${JSON.stringify(entries)},JSON.stringify({entry,role,pid:process.pid,home,model:args[2],extension:subscription?args.at(-1):null,initial})+'\\n');
       const reply=value=>{
         const n=history.length+1;

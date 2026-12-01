@@ -1,6 +1,6 @@
 // Private provider histories with host-mediated, role-specific tools. Pi never executes project code.
 // Replies are parsed tolerantly (one JSON object, one bounded re-prompt); a non-auth provider failure is retried once from the last
-// validated history; stops carry a classified code and redacted evidence tails.
+// validated history and the retried failure's redacted evidence is reported to the caller; stops carry a classified code and redacted evidence tails.
 import { execFile } from 'node:child_process';
 import { closeSync, constants, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -19,8 +19,9 @@ export interface BatchSandbox {
   withTestSession?<T>(invocation:string,review:(send:SendTurn)=>Promise<T>,pins:ViewPins):Promise<T>;
 }
 export type StopCode = 'malformed-reply'|'provider-auth-failed'|'provider-failed'|'no-edits'|'unspecified';
-type Stop = {code:StopCode;reply:string;stderr:string};
-type RoleResult = ProcessResult & {stop?:Stop};
+export type Stop = {code:StopCode;reply:string;stderr:string};
+/** Present on every result after this session's one provider retry, carrying the failed turn's classified, redacted evidence. */
+export type RoleResult = ProcessResult & {stop?:Stop;retry?:Stop};
 const unavailable=(stop:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',stop});
 const REPROMPT='Your previous reply was not one JSON object. Reply with only one JSON object, with no labels, prefixes or prose.';
 const AUTH=/\b401\b|invalid bearer|failed to authenticate|authentication failed|unauthori[sz]ed|invalid (?:x-)?api[ _-]?key|incorrect api key/i;
@@ -87,7 +88,7 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
   return privateHome(async home=>{
     const directory=join(home,'history');mkdirSync(directory,{mode:0o700});
     const turns:{prompt:string;answer:string}[]=[],end=performance.now()+LIMITS.roleMs;
-    let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false,retried=false,size=0;
+    let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false,retry:Stop|undefined,size=0;
     // Restore exactly the last validated history (or none) so a retried turn cannot inherit a failed turn's partial entries.
     const rewind=()=>{
       if(!identity){for(const name of readdirSync(directory))rmSync(join(directory,name),{recursive:true,force:true});return}
@@ -95,7 +96,8 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
     };
     let last:ProcessResult={exit:null,stdout:'',stderr:''};
     const stop=(code:StopCode='unspecified')=>unavailable(evidence(code,last,credential));
-    return use(async(initial,timeout)=>{
+    const attach=(r:RoleResult):RoleResult=>retry?{...r,retry}:r;
+    return use(async(initial,timeout)=>attach(await (async():Promise<RoleResult>=>{
       try {
       const deadline=Math.min(end,timeout===undefined?end:performance.now()+timeout);
       if(Buffer.byteLength(initial)>LIMITS.initial)return stop();
@@ -108,7 +110,7 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
         answers+=Buffer.byteLength(result.stdout);
         if(result.exit!==0&&!signal?.aborted){
           const code=failureCode(result);
-          if(code==='provider-failed'&&!retried){retried=true;rewind();continue}
+          if(code==='provider-failed'&&!retry){retry=evidence(code,result,credential);rewind();continue}
           return stop(code);
         }
         if(signal?.aborted||performance.now()>deadline||answers>2*LIMITS.reply)return stop();
@@ -133,7 +135,7 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
         if(bytes>BATCH_CONTEXT_LIMIT+1024||context>LIMITS.context)return stop();
       }
       } catch {return stop();}
-    });
+    })()));
   });
 }
 function readTool(view:ReturnType<typeof openReviewView>,testPaths?:string[]):Tool{
@@ -185,7 +187,7 @@ try {
 console.log(JSON.stringify(result));`;
 /** Explicit edits persist as validated text replacements; each tool gets a fresh writable checkout
  * replaying that edit snapshot. Untrusted command writes are never a proposal input. */
-export async function proposeImplementation(repo:string,image:string,start:string,model:string,credential:()=>string,prompt:string,signal?:AbortSignal){
+export async function proposeImplementation(repo:string,image:string,start:string,model:string,credential:()=>string,prompt:string,signal?:AbortSignal,onRetry?:(retry:Stop)=>void){
   let tip=start;
   let edits=new Map<string,{path:string;content:string|null}>(),checks=0;
   const command=(argv:string[],seconds:number)=>runCheckout(image,tip,candidatePack(repo,tip),argv,seconds,signal);
@@ -233,6 +235,7 @@ export async function proposeImplementation(repo:string,image:string,start:strin
     const detail=[stop.reply&&`reply: ${JSON.stringify(stop.reply)}`,stop.stderr&&`stderr: ${JSON.stringify(stop.stderr)}`].filter(Boolean).join('; ');
     throw Object.assign(Error(`Implementation proposal unavailable (${stop.code})${detail?'; '+detail:''}`),{reasonCode:stop.code});
   }
+  if(result.retry)onRetry?.(result.retry);
   return tip;
 }
 export function standardBatchSandbox(imageId:string,model:string,credential:()=>string,signal?:AbortSignal):BatchSandbox {
