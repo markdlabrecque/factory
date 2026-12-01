@@ -1,6 +1,6 @@
 // Explicit host dispatch only: reload owned membership, inspect recorded prerequisites, atomically claim and run the pinned member gate.
 // Join the approved host attempt to exact Git and tracker publication before releasing its admission claim.
-// Gate steps (implementing, verifying, pushing) are recorded as observational stages under the member's claim and appended,
+// Gate steps (implementing, verifying, pushing), including delivery-time rebuilds, are recorded as observational stages under the member's claim and appended,
 // redacted, to the member's `.factory/logs/run-<n>.log`, which `factory logs <n>` reads.
 import { batchDeliveryObserver, deliverReviewedBatchMember } from './batch-delivery.mts';
 import { claimBatchEntry } from './batch-entry.mts';
@@ -168,6 +168,11 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
           const at=new Date().toISOString(), {key:_k,evidenceUrl:_u,activity:_a,activityAt:_t,...cur}=r;
           writeRecord(dir,key,trackStage(cur,{...cur,stage,stageSince:at,updatedAt:at},at));
         })}catch{}};
+        const rebuildGate:MemberGate=async(input,...rest)=>{
+          const rebuilt=await runGate({...input,onStage:stageMember},...rest);
+          if(rebuilt.status==='approved') stageMember('pushing',`delivering rebuilt candidate ${rebuilt.binding.candidate?.slice(0,12)} to ${b.destinationRef}`);
+          return rebuilt;
+        };
         runLog('implementing',`claimed for batch ${id} at ${b.expectedHead.slice(0,12)}`);
         jobs.push((async()=>{
           let completed=false, evidence:GateResult|undefined, reason='Gate unavailable; reconcile the claimed attempt', code:Reason|undefined;
@@ -180,7 +185,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
               if(!evidence.binding.candidate) throw Error('Approved gate missing candidate; inspect attempt');
               policy.assertCurrent();
               stageMember('pushing',`delivering candidate ${evidence.binding.candidate.slice(0,12)} to ${b.destinationRef}`);
-              const result=await gate.deliver(paths,{project,batch:id,ticket:iid,run:token},{attempt:evidence.binding.attempt,candidate:evidence.binding.candidate},credential,runGate as typeof runStandardBatchMember);
+              const result=await gate.deliver(paths,{project,batch:id,ticket:iid,run:token},{attempt:evidence.binding.attempt,candidate:evidence.binding.candidate},credential,rebuildGate as typeof runStandardBatchMember);
               evidence='gate' in result?{status:result.gate,binding:result.binding,reason:result.reason}:result;
               completed='git' in result && result.git==='landed' && result.tracker==='complete';
               reason=result.reason;

@@ -182,6 +182,14 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
   const otherSelection=()=>JSON.parse(readFileSync(join(p.state,'batches',other.id,'selection-31.json'),'utf8'));
   assert.equal(otherSelection().reasonCode,'unspecified');
   await runOther(obs);assert.equal(otherSelection().reasonCode,'unspecified');
+  // The delivery double re-enters its supplied gate without a stage hook, as a moved head does, then lands.
+  const delivered=submitBatch(p,'project',['32']);
+  await dispatchBatch(p,'project',delivered.id,obs,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),
+    load:async()=>async input=>{input.onStage?.('verifying','fixture tests');return {status:'approved',reason:'fixture gate',binding:{attempt:'fixture32',candidate:'3'.repeat(40)}}},
+    deliver:async(_p,key,selected,credential,rebuild)=>{await rebuild({ticket:{context:{child:{iid:32}}}} as any,undefined as any,'',credential);return {version:1,key,binding:selected,completion:null,gate:'approved',git:'landed',tracker:'complete',reason:'fixture landed'} as any}});
+  assert.deepEqual(readRuns(p.state,false).find(r=>r.iid==='32')!.stageHistory!.map(v=>v.stage),['implementing','verifying','pushing','verifying','pushing','done']);
+  const deliveredLog:Buffer[]=[];await logs(p,'32',{project:'project',write:c=>{deliveredLog.push(c)}});
+  assert.match(Buffer.concat(deliveredLog).toString(),/#32 implementing: claimed[\s\S]*#32 verifying: fixture tests[\s\S]*#32 gate: approved: fixture gate[\s\S]*#32 pushing: delivering candidate 333333333333[\s\S]*#32 verifying: fixture tests[\s\S]*#32 pushing: delivering rebuilt candidate[\s\S]*#32 done: fixture landed/);
   const m15=join(graphDir,keyFor('15','org/repo')+'.json');
   writeFileSync(m15,JSON.stringify({...JSON.parse(readFileSync(m15,'utf8')),baseSha:candidate}));
   await pass();assert.deepEqual(launches,[11,12,15]);assert.match(hold(16),/#12.*stopped/);
@@ -205,13 +213,13 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
     assert.equal(stopCode(),before.reasonCode);
     assert.deepEqual(launches,[11,12,15]);
   });
-  assert.deepEqual(readRuns(p.state,false).filter(r=>r.project==='org/repo').map(r=>r.iid).sort(),['11','12','15','21','22','31']);
+  assert.deepEqual(readRuns(p.state,false).filter(r=>r.project==='org/repo').map(r=>r.iid).sort(),['11','12','15','21','22','31','32']);
   for(const cmd of ['dispatch','tick']) {
     const out=execFileSync(process.execPath,[p.bin,cmd,'--project','project','--batch',b.id],{encoding:'utf8',stdio:'pipe'});
     assert.match(out,/#11 waiting: Gate approved; awaiting observed delivery/);assert.match(out,/#13 held: Waiting on #77/);
     assert.match(hold(16),/#12.*stopped/);
     assert.equal(stopCode(),kind==='github'?'malformed-reply':'unspecified');
-    assert.deepEqual(readRuns(p.state,false).filter(r=>r.project==='org/repo').map(r=>r.iid).sort(),['11','12','15','21','22','31']);
+    assert.deepEqual(readRuns(p.state,false).filter(r=>r.project==='org/repo').map(r=>r.iid).sort(),['11','12','15','21','22','31','32']);
   }
   const lastGate=readRuns(p.state,false).find(r=>r.iid==='15')!.batchMember!;assert.equal(lastGate.gate,'approved');assert.deepEqual(lastGate.footprint,['*'],'missing candidate scope remains reserved');
   await t.test('managed-entry refusal refreshes only idle member observations',async()=>{

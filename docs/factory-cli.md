@@ -1281,7 +1281,7 @@ The host observation does not establish sandbox-user access, especially inside o
 
 ## `factory logs [ticket] [-f] [--recovery] [--project <name>]`
 
-Prints the ticket's run log, or the project's most recently written `run-*.log` without a ticket. Batch dispatch appends a short per-member summary to the same `run-<n>.log`: claim, stage transitions, gate status with review verdicts, and the final outcome with its reason code. Note text passes through the batch redaction used for provider evidence, and the log never contains provider output or credentials. With `--recovery` (#62) the repair log, `recover-<n>.log`, instead. `-f` polls for appended output (starting over if the file is truncated) until interrupted.
+Prints the ticket's run log, or the project's most recently written `run-*.log` without a ticket. Batch dispatch appends a short per-member summary to the same `run-<n>.log`: claim, stage transitions, gate status with review verdicts, and the final outcome with its reason code. Note text, including any provider tails carried in stop reasons, passes through the batch redaction used for provider evidence; the log never contains credentials or unredacted provider output. With `--recovery` (#62) the repair log, `recover-<n>.log`, instead. `-f` polls for appended output (starting over if the file is truncated) until interrupted.
 
 ## Out of scope
 
