@@ -96,6 +96,7 @@ test('admitted implementation revises code and tests from host feedback; exact i
     if(turns().length===2 && !moved){moved=true;const sampled=git('rev-parse',dest);revisedHead=advanceTree(resumedHead,'after implementation');return {kind:'owned',head:sampled}}
     return {kind:'owned',head:git('rev-parse',dest)};
   };
+  const stages:string[]=[];(member as typeof input).onStage=(stage,note)=>{stages.push(stage+(/^rework/.test(note)?':rework':''))};
   const run=()=>runStandardBatchMember(member,loadTomlConfig(root),'sha256:'+'a'.repeat(64),()=> 'fixture-only');
   assert.equal(latestBatchAttempt(input.state,project,'b1',7),null);
   assert.deepEqual(fixture.entries().filter(x=>x.initial).map(x=>x.entry),['implementer']);
@@ -107,6 +108,8 @@ test('admitted implementation revises code and tests from host feedback; exact i
   const ids=[history[1].feedback.attempt,...new Set(seen.map(x=>x.id))];assert.equal(ids.length,4);
   let priorTip=firstHead;const receipts=ids.map(id=>readBatchEvidence(input.state,id)!);
   assert.deepEqual(receipts.map(r=>r.status),['implementation','rework','rebuild','approved']);
+  // The persisted first proposal is tested directly; each failure or rejection reimplements, a rebuild only re-verifies.
+  assert.deepEqual(stages,['verifying','implementing:rework','verifying','implementing:rework','verifying','verifying']);
   const sessions=new Set<string>();
   for(const [i,r] of receipts.entries()) {
     const turn=history[Math.min(i,2)],b=r.binding,head=[resumedHead,revisedHead,revisedHead,advanced][i];

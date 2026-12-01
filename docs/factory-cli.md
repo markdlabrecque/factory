@@ -1189,7 +1189,7 @@ Run and watch one project's work through the selected complete runtime. Commands
 
 - **Project.** `--project <name>` accepts a registered name or a path inside a registered checkout; duplicate names require a path. Without it, use the registered checkout containing the current directory. Linked worktrees can resolve through their registered Git common directory, unless ambiguous. The checkout needs valid `.factory/factory.toml`; its tracker project identifies run records.
 - **Run records** come from `SANDCASTLE_STATE_DIR` when set, else `~/.local/state/factory` (as `factory-dispatch.sh` does). A run whose process is gone without finishing reads as `stopped`, without its record being rewritten.
-- **Run log** is `.factory/logs/run-<ticket>.log`, where `dispatch.mts` and `dispatch.sh --issue` write it.
+- **Run log** is `.factory/logs/run-<ticket>.log`, where `dispatch.mts` and `dispatch.sh --issue` write it; batch dispatch appends a redacted member summary there.
 
 ## `factory dispatch [--dry-run] [--max N] [--whole-issues] [--project <name>]`
 
@@ -1281,7 +1281,7 @@ The host observation does not establish sandbox-user access, especially inside o
 
 ## `factory logs [ticket] [-f] [--recovery] [--project <name>]`
 
-Prints the ticket's run log, or the project's most recently written `run-*.log` without a ticket. With `--recovery` (#62) the repair log, `recover-<n>.log`, instead. `-f` polls for appended output (starting over if the file is truncated) until interrupted.
+Prints the ticket's run log, or the project's most recently written `run-*.log` without a ticket. Batch dispatch appends a short per-member summary to the same `run-<n>.log`: claim, stage transitions, gate status with review verdicts, and the final outcome with its reason code. Note text passes through the batch redaction used for provider evidence, and the log never contains provider output or credentials. With `--recovery` (#62) the repair log, `recover-<n>.log`, instead. `-f` polls for appended output (starting over if the file is truncated) until interrupted.
 
 ## Out of scope
 

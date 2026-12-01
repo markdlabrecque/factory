@@ -1,14 +1,18 @@
 // Explicit host dispatch only: reload owned membership, inspect recorded prerequisites, atomically claim and run the pinned member gate.
 // Join the approved host attempt to exact Git and tracker publication before releasing its admission claim.
+// Gate steps (implementing, verifying, pushing) are recorded as observational stages under the member's claim and appended,
+// redacted, to the member's `.factory/logs/run-<n>.log`, which `factory logs <n>` reads.
 import { batchDeliveryObserver, deliverReviewedBatchMember } from './batch-delivery.mts';
 import { claimBatchEntry } from './batch-entry.mts';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { lstatSync, realpathSync } from 'node:fs';
+import { appendFileSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { readBoundedText } from '../../orchestrator/ownership.mts';
 import { approvedFootprint } from './batch-footprint.mts';
 import { releaseManagedEntry, withAdmission, writeDurable } from '../../board/admission.mts';
-import { claimRun, keyFor, readRuns, writeRecord } from '../../board/board.mts';
+import { claimRun, keyFor, readRuns, trackStage, writeRecord, type Stage } from '../../board/board.mts';
+import { projectLayoutPaths } from '../../orchestrator/project-layout.mts';
+import { redactTail } from '../../orchestrator/batch-sandbox.mts';
 import { checkImageCapabilities } from '../../orchestrator/capabilities.mts';
 import { commandContextSource } from '../../orchestrator/ticket-context-source.mts';
 import { freezeTicketInput } from '../../orchestrator/ticket-input.mts';
@@ -152,16 +156,31 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
           }});
         if(!claim.ok) throw Error(claim.reason);
         onClaim?.();
-        const token=claim.run.claim!;
+        const token=claim.run.claim!, key=keyFor(String(iid),tracker.project), credential=()=>process.env[config.AGENT.family==='openai'?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN']??'';
+        // Observational only: a log or stage write failure never changes the gate or delivery outcome.
+        const runLog=(stage:string,note:string)=>{try{
+          const logs=projectLayoutPaths(b.root).logs;mkdirSync(logs,{recursive:true});
+          appendFileSync(join(logs,`run-${iid}.log`),`${new Date().toISOString()} batch ${id} #${iid} ${stage}: ${redactTail(note,[credential()],600)}\n`);
+        }catch{}};
+        const stageMember=(stage:Stage,note:string)=>{runLog(stage,note);try{withAdmission(dir,tx=>{
+          const r=row(iid);
+          if(tx.state.claims[key]?.token!==token || r?.claim!==token || r.stage===stage) return;
+          const at=new Date().toISOString(), {key:_k,evidenceUrl:_u,activity:_a,activityAt:_t,...cur}=r;
+          writeRecord(dir,key,trackStage(cur,{...cur,stage,stageSince:at,updatedAt:at},at));
+        })}catch{}};
+        runLog('implementing',`claimed for batch ${id} at ${b.expectedHead.slice(0,12)}`);
         jobs.push((async()=>{
           let completed=false, evidence:GateResult|undefined, reason='Gate unavailable; reconcile the claimed attempt', code:Reason|undefined;
           try {
-            evidence=await runGate({repo:b.root,state:store,batch:id,destination:b.destinationRef,expectedHead:b.expectedHead,run:token,ticket,observeHead:async()=>({kind:'owned',head:owned().expectedHead})},config,image!,()=>process.env[config.AGENT.family==='openai'?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN']??'');
+            evidence=await runGate({repo:b.root,state:store,batch:id,destination:b.destinationRef,expectedHead:b.expectedHead,run:token,ticket,observeHead:async()=>({kind:'owned',head:owned().expectedHead}),onStage:stageMember},config,image!,credential);
             reason=evidence.status==='approved'?'Gate approved; awaiting observed delivery':evidence.reason;
+            const verdicts=(evidence as Partial<BatchEvidence>).reviews?.map(r=>`${r.role} review ${r.verdict}`).join(', ');
+            runLog('gate',`${evidence.status}: ${evidence.reason}${verdicts?` (${verdicts})`:''}`);
             if(evidence.status==='approved' && gate.deliver) {
               if(!evidence.binding.candidate) throw Error('Approved gate missing candidate; inspect attempt');
               policy.assertCurrent();
-              const result=await gate.deliver(paths,{project,batch:id,ticket:iid,run:token},{attempt:evidence.binding.attempt,candidate:evidence.binding.candidate},()=>process.env[config.AGENT.family==='openai'?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN']??'',runGate as typeof runStandardBatchMember);
+              stageMember('pushing',`delivering candidate ${evidence.binding.candidate.slice(0,12)} to ${b.destinationRef}`);
+              const result=await gate.deliver(paths,{project,batch:id,ticket:iid,run:token},{attempt:evidence.binding.attempt,candidate:evidence.binding.candidate},credential,runGate as typeof runStandardBatchMember);
               evidence='gate' in result?{status:result.gate,binding:result.binding,reason:result.reason}:result;
               completed='git' in result && result.git==='landed' && result.tracker==='complete';
               reason=result.reason;
@@ -171,12 +190,13 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
           const actual=evidence?.status!=='approved'?undefined:binding?.run===token && binding.ticket===iid && binding.batch===b.id && binding.destination===b.destinationRef && binding.project===`${identity.kind}://${identity.host}/${identity.project}` && binding.requirementsDigest===ticket.hash
             ? approvedFootprint(b.root,binding.expectedHead,binding.candidate) : ['*'];
           withAdmission(dir,tx=>{
-            const key=keyFor(String(iid),tracker.project), r=row(iid);
+            const r=row(iid);
             if(tx.state.claims[key]?.token!==token || r?.claim!==token || r.batchMember?.id!==id) throw Error('Batch claim changed; reconcile without replay');
             const stage=completed?'done':evidence?.status==='approved'?'waiting':'stopped';
             if(stage==='stopped') code??='unspecified';
-            writeRecord(dir,key,{...r,stage,claim:undefined,note:reason,updatedAt:new Date().toISOString(),batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},undefined,code);
-            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code);
+            const at=new Date().toISOString(), {key:_k,evidenceUrl:_u,activity:_a,activityAt:_t,...cur}=r;
+            writeRecord(dir,key,trackStage(cur,{...cur,stage,stageSince:at,claim:undefined,note:reason,updatedAt:at,batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},at),undefined,code);
+            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code);runLog(stage,`${reason}${code?` [${code}]`:''}`);
           });
         })().catch(error=>{settlementErrors.push(error)}));
       } catch(e) {report(iid,'held',(e as Error).message);}

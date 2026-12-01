@@ -1,4 +1,4 @@
-// `factory logs [ticket] [-f]`: print a run's log file (`.factory/logs/run-<n>.log`, written by dispatch.mts) for
+// `factory logs [ticket] [-f]`: print a run's log file (`.factory/logs/run-<n>.log`, written by dispatch.mts or batch dispatch) for
 // the project picked by runs.mts. Without a ticket, the project's most recently written run log. `-f` keeps printing
 // what is appended (and starts over if the file is truncated) until interrupted. Read-only; reads no journalctl.
 // `--recovery` (#62) shows repair logs instead: `.factory/logs/recover-<n>.log`, appended by every recovery attempt on
