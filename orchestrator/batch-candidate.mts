@@ -168,7 +168,9 @@ export function validateReviewInputs(repo:string,head:string,sha:string,testPath
   if(!testPaths.every(p=>regular.some(path=>path===p||path.startsWith(p+'/'))))throw Error('Configured test source missing');
   // Keep the existing bounded delta validation; none of these bytes go into a model prompt.
   const blob=boundedReader(repo);
-  if(!changedPaths(repo,head,sha,undefined,blob).length)throw Error('Empty change inventory');
+  const changed=changedPaths(repo,head,sha,undefined,blob);
+  if(!changed.length)throw Error('Empty change inventory');
+  return changed;
 }
 function changedPaths(repo:string,head:string,sha:string,objects?:string,blob?:(oid:string)=>string){
   const fields=decode(candidateGit(repo,['diff-tree','--no-commit-id','-r','--raw','--no-abbrev','--no-renames','--no-ext-diff','--no-textconv','--ignore-submodules=none','-z',head,sha,'--'],undefined,objects)).split('\0');

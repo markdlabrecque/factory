@@ -129,7 +129,7 @@ test('admitted implementation revises code and tests from host feedback; exact i
     assert.deepEqual(material(code),pins);
     assert.match(String(codeTurn.output),/\bapi\.cjs\b/);assert.match(String(codeTurn.output),/\btests\/check\.cjs\b/);
     assert.deepEqual(testTurn.output,{path:'tests/check.cjs',...side(b.candidate,'tests/check.cjs')});
-    assert.deepEqual(material(tests),{...pins,testPaths,tests:{argv:testArgv,exit:0,stdout:r.tests.stdout,stderr:r.tests.stderr}});
+    assert.deepEqual(material(tests),{...pins,testPaths,docsOnly:false,tests:{argv:testArgv,exit:0,stdout:r.tests.stdout,stderr:r.tests.stderr}});
     assert.match(tests,/tautolog/i);assert.match(tests,/wrong behavior/i);assert.match(tests,/material omissions/i);assert.doesNotMatch(tests,/IMPLEMENTATION_ONLY/);
     assert.doesNotMatch(tests+code,/cover revision two/);
     if(i===3){
@@ -318,6 +318,24 @@ test('invalid or repeated context requests hold without substituting the other r
     let calls=0;const result=await runBatchAttempt(input,{test:async()=>({exit:0,stdout:'',stderr:''}),review:async role=>{
       return {exit:0,stdout:JSON.stringify(approval),stderr:''}},withTestSession:async(_id,review)=>review(async()=>{calls++;return {exit:0,stdout:JSON.stringify({context:paths,assessment:'need more evidence'}),stderr:''}})});
     assert.equal(result.status,'held');assert.equal(calls,paths[0]==='api.cjs'?2:1);assert.equal(result.reviews.find(r=>r.role==='test')?.verdict,'inconclusive');
+  }
+});
+
+test('test review receives the host docs-only fact only when every changed path is Markdown outside the configured tests',async t=>{
+  const {input,commit,git}=setup(t,true);let n=0;
+  for(const [files,docsOnly] of [
+    [{'notes.md':'docs'},true],
+    [{'notes.md':'docs 2','api.cjs':'module.exports=1'},false],
+    [{'tests/README.md':'test docs'},false],
+    [{'api.cjs':'module.exports=3'},false],
+  ] as const){
+    // Each case is its own delta from the original base.
+    git('switch','-qc',`case-${n++}`,input.deltaBase);input.deltaTip=commit(files);let material:unknown;
+    const result=await runBatchAttempt(input,{test:async()=>({exit:0,stdout:'',stderr:''}),review:async(role,_id,prompt)=>{
+      if(role==='test')material=JSON.parse(prompt.slice(prompt.indexOf('\n{')+1));
+      return {exit:0,stdout:JSON.stringify(approval),stderr:''}}});
+    assert.equal(result.status,'approved');
+    assert.equal((material as {docsOnly:unknown}).docsOnly,docsOnly,JSON.stringify(files));
   }
 });
 

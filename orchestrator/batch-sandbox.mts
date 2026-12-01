@@ -1,7 +1,8 @@
 // Private provider histories with host-mediated, role-specific tools. Pi never executes project code.
-// Replies are parsed tolerantly (one JSON object, one bounded re-prompt); stops carry a classified code and redacted evidence tails.
+// Replies are parsed tolerantly (one JSON object, one bounded re-prompt); a non-auth provider failure is retried once from the last
+// validated history; stops carry a classified code and redacted evidence tails.
 import { execFile } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { closeSync, constants, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { piAnalysisArgs } from './models.mts';
@@ -17,12 +18,15 @@ export interface BatchSandbox {
   review(role: ReviewRole, invocation: string, prompt: string, pins:ViewPins): Promise<ProcessResult>;
   withTestSession?<T>(invocation:string,review:(send:SendTurn)=>Promise<T>,pins:ViewPins):Promise<T>;
 }
-export type StopCode = 'malformed-reply'|'provider-auth-failed'|'no-edits'|'unspecified';
+export type StopCode = 'malformed-reply'|'provider-auth-failed'|'provider-failed'|'no-edits'|'unspecified';
 type Stop = {code:StopCode;reply:string;stderr:string};
 type RoleResult = ProcessResult & {stop?:Stop};
 const unavailable=(stop:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',stop});
 const REPROMPT='Your previous reply was not one JSON object. Reply with only one JSON object, with no labels, prefixes or prose.';
 const AUTH=/\b401\b|invalid bearer|failed to authenticate|authentication failed|unauthori[sz]ed|invalid (?:x-)?api[ _-]?key|incorrect api key/i;
+const PROVIDER=/unknown error from claude cli|relay [A-Z]+ \S+ rejected/i;
+/** Auth first; otherwise a Pi process that exited non-zero (or reported a relay/CLI error) is a provider failure, not a deadline/transport kill. */
+const failureCode=(r:ProcessResult):StopCode=>AUTH.test(r.stderr)?'provider-auth-failed':typeof r.exit==='number'||PROVIDER.test(r.stderr)?'provider-failed':'unspecified';
 /** One JSON object, optionally preceded by a single bare identifier line of at most 256 characters. */
 function replyJson(stdout:string):string|undefined{
   const text=stdout.trim();
@@ -54,7 +58,7 @@ function toolLessTurn(home:string,model:string,credential:()=>string,prompt:stri
   const key=model.startsWith('openai/')?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN';
   return new Promise(resolve=>{
     const child=execFile('pi',args,{cwd:home,env:{PATH:process.env.PATH,HOME:home,TMPDIR:home,PI_CODING_AGENT_DIR:home,[key]:token},
-      encoding:'utf8',maxBuffer:LIMITS.reply,timeout,signal,killSignal:'SIGKILL'},(err,stdout,stderr)=>resolve(err?{exit:null,stdout:String(stdout??''),stderr:String(stderr??'')}:{exit:0,stdout,stderr}));
+      encoding:'utf8',maxBuffer:LIMITS.reply,timeout,signal,killSignal:'SIGKILL'},(err,stdout,stderr)=>resolve(err?{exit:typeof err.code==='number'?err.code:null,stdout:String(stdout??''),stderr:String(stderr??'')}:{exit:0,stdout,stderr}));
     child.stdin!.on('error',()=>{});child.stdin!.end(prompt);
   });
 }
@@ -84,7 +88,12 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
   return privateHome(async home=>{
     const directory=join(home,'history');mkdirSync(directory,{mode:0o700});
     const turns:{prompt:string;answer:string}[]=[],end=performance.now()+LIMITS.roleMs;
-    let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false;
+    let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false,retried=false,size=0;
+    // Restore exactly the last validated history (or none) so a retried turn cannot inherit a failed turn's partial entries.
+    const rewind=()=>{
+      if(!identity){for(const name of readdirSync(directory))rmSync(join(directory,name),{recursive:true,force:true});return}
+      const fd=openSync(identity.file,constants.O_WRONLY|constants.O_NOFOLLOW);try{ftruncateSync(fd,size)}finally{closeSync(fd)}
+    };
     let last:ProcessResult={exit:null,stdout:'',stderr:''};
     const stop=(code:StopCode='unspecified')=>unavailable(evidence(code,last,credential));
     return use(async(initial,timeout)=>{
@@ -98,12 +107,16 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
         if(identity){const confirmed=transcript(directory,home,turns);if(confirmed.id!==identity.id||confirmed.file!==identity.file)return stop();}
         const result=last=await toolLessTurn(home,model,credential,prompt,identity?['--session',identity.file]:['--session-dir',directory],left,signal);
         answers+=Buffer.byteLength(result.stdout);
-        if(result.exit!==0&&!signal?.aborted)return stop(AUTH.test(result.stderr)?'provider-auth-failed':'unspecified');
+        if(result.exit!==0&&!signal?.aborted){
+          const code=failureCode(result);
+          if(code==='provider-failed'&&!retried){retried=true;rewind();continue}
+          return stop(code);
+        }
         if(signal?.aborted||performance.now()>deadline||answers>2*LIMITS.reply)return stop();
         turns.push({prompt,answer:result.stdout});
         const confirmed=transcript(directory,home,turns);
         if(identity&&(confirmed.id!==identity.id||confirmed.file!==identity.file))return stop();
-        identity=confirmed;
+        identity=confirmed;size=lstatSync(confirmed.file).size;
         // A malformed reply gets one bounded re-prompt in the same history, never a role ending or a guessed request.
         const json=replyJson(result.stdout);
         if(json===undefined){

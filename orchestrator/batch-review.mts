@@ -258,9 +258,11 @@ async function evaluateAttempt(input:BatchAttemptInput,sandbox:BatchSandbox,memb
     const passed = tests.exit === 0;
     if (passed && !signal?.aborted) {
       try {
-        validateReviewInputs(repo,expectedHead,candidate,testPaths);
+        const changed=validateReviewInputs(repo,expectedHead,candidate,testPaths);
+        // Host fact for the narrow docs-only coverage exception: every changed path is Markdown outside the configured tests.
+        const docsOnly=changed.every(p=>/\.(?:md|markdown)$/i.test(p)&&!testPaths.some(t=>p===t||p.startsWith(t+'/')));
         const pins={requirements,base:expectedHead,candidate,attempt};
-        const prompts = {test: template('test')+'\n'+JSON.stringify({...pins,testPaths,tests:{argv:testArgv,exit:tests.exit,stdout:tests.stdout,stderr:tests.stderr}}),
+        const prompts = {test: template('test')+'\n'+JSON.stringify({...pins,testPaths,docsOnly,tests:{argv:testArgv,exit:tests.exit,stdout:tests.stdout,stderr:tests.stderr}}),
           code: template('code')+'\n'+JSON.stringify(pins)};
         if (Object.values(prompts).some(p=>Buffer.byteLength(p)>8*1024*1024)) throw Error('Review prompt exceeds limit');
         const current=await input.observeHead().catch(()=>({kind:'unknown' as const,head:''}));
