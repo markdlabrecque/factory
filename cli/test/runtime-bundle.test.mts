@@ -127,6 +127,22 @@ test('complete inventory, deterministic identity, private install and validation
   assert.throws(() => prepare(f), /dependencies changed/);
 });
 
+test('bundle validation requires Node 26.0.0 and invalidates the previous minimum', t => {
+  const f = fixture(); t.after(f.cleanup);
+  const original = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
+  t.after(() => Object.defineProperty(process.versions, 'node', original));
+  Object.defineProperty(process.versions, 'node', { ...original, value: '26.0.0' });
+  const bundle = prepare(f);
+  assert.equal(bundle.manifest.node.minimum, '26.0.0');
+  assert.deepEqual(validateRuntimeBundle(bundle.directory), bundle.manifest);
+  Object.defineProperty(process.versions, 'node', { ...original, value: '25.99.99' });
+  assert.throws(() => validateRuntimeBundle(bundle.directory), /Runtime requires Node 26\.0\.0 or newer/);
+  Object.defineProperty(process.versions, 'node', { ...original, value: '26.0.0' });
+  const manifest = join(bundle.directory, 'runtime-manifest.json');
+  writeFileSync(manifest, JSON.stringify({ ...bundle.manifest, node: { ...bundle.manifest.node, minimum: '22.18.0' } }));
+  assert.throws(() => validateRuntimeBundle(bundle.directory), /Runtime Node metadata is incompatible/);
+});
+
 test('source and lock changes produce separate bundles and leave old bundle intact', t => {
   const f = fixture(); t.after(f.cleanup);
   const a = prepare(f);

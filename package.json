@@ -4,6 +4,9 @@
     "tsx": "^4.23.15"
   },
   "private": true,
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "prototype:board": "python3 -m http.server 4455 --bind 127.0.0.1 --directory board"
   }

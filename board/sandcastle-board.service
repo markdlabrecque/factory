@@ -6,7 +6,7 @@ After=network.target
 
 [Service]
 Type=simple
-# Needs Node 22.18+ (runs the .mts files directly). __NODE__ becomes the absolute path of `node`.
+# Needs Node 26.0.0+ (runs the .mts files directly). __NODE__ becomes the absolute path of `node`.
 ExecStart=__NODE__ %h/.local/share/sandcastle-board/board-server.mts
 Environment=FACTORY_RUNTIME_DESCRIPTOR=%h/.local/share/sandcastle-board-runtime/runtime.json
 Environment=PORT=4444

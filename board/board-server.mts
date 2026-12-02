@@ -25,7 +25,7 @@ import { buildSupervisorData } from './supervisor.mts';
 // POST /api/refresh/<run-key> (header x-factory-refresh: 1, which a cross-site page cannot send) starts a read-only
 // worker to recheck that ticket (#78), even with scheduling off. It runs only the project's bounded --refresh-only
 // command, never ticket work. The server stays tracker-agnostic; missing roots and command failures are recorded.
-// Run directly: node board-server.mts   (Node 22.18+; no build step)
+// Run directly: node board-server.mts   (Node 26.0.0+; no build step)
 // Env: PORT (default 4444), HOST (default 127.0.0.1), SANDCASTLE_STATE_DIR.
 
 const PORT = Number(process.env.PORT || 4444);

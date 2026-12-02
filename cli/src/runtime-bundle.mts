@@ -34,11 +34,11 @@ function regularFile(root: string, path: string): string {
 function identity(node: RuntimeManifest['node'], files: RuntimeFile[]): string {
   return hash(JSON.stringify({ version: 1, inventoryVersion: RUNTIME_INVENTORY_VERSION, node, files }));
 }
-function metadata() { return { version: process.versions.node, platform: process.platform, arch: process.arch, minimum: '22.18.0' }; }
+function metadata() { return { version: process.versions.node, platform: process.platform, arch: process.arch, minimum: '26.0.0' }; }
 function checkNode(node: RuntimeManifest['node']) {
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  if (major < 22 || (major === 22 && minor < 18)) throw new Error('Runtime requires Node 22.18 or newer');
-  if (!node || typeof node.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(node.version) || node.minimum !== '22.18.0' || node.platform !== process.platform || node.arch !== process.arch) throw new Error('Runtime Node metadata is incompatible');
+  const [major] = process.versions.node.split('.').map(Number);
+  if (major < 26) throw new Error('Runtime requires Node 26.0.0 or newer');
+  if (!node || typeof node.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(node.version) || node.minimum !== '26.0.0' || node.platform !== process.platform || node.arch !== process.arch) throw new Error('Runtime Node metadata is incompatible');
 }
 // V2 entrypoints already require explicit project settings. Preserve source bytes in the bundle.
 function sourceBytes(root: string, asset: RuntimeAsset): Buffer {

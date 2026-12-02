@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { paths } from '../src/paths.mts';
 import { Fake } from '../src/platform/fake.mts';
-import { repository } from '../src/commands/install.mts';
+import { nodeSupported, repository } from '../src/commands/install.mts';
 import { install, copyRuntimeSources } from './runtime-fixture.mts';
 import { uninstall } from '../src/commands/uninstall.mts';
 import { readManifest } from '../src/manifest.mts';
@@ -20,6 +20,10 @@ function fixture(t: TestContext) {
   const p = paths(home);
   return { p, service: new Fake(p) };
 }
+test('Node support refuses versions below 26.0.0 and accepts the floor', () => {
+  for (const version of ['22.18.0', '24.23.0', '25.99.99']) assert.equal(nodeSupported(version), false, version);
+  for (const version of ['26.0.0', '26.12.0', '27.0.0']) assert.equal(nodeSupported(version), true, version);
+});
 test('uninstall removes exactly the manifest, preserving unrelated services and state', async t => {
   const { p, service } = fixture(t);
   await install(p, service);

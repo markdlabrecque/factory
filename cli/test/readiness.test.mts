@@ -211,9 +211,18 @@ test('default installation doctor keeps project observations passive with fake p
   for (const name of ['writeFileSync', 'mkdirSync', 'renameSync', 'unlinkSync', 'chmodSync', 'chownSync'] as const)
     t.mock.method(fs, name, () => { throw Error('Passive mutation'); });
   syncBuiltinESMExports();
+  const originalNode = Object.getOwnPropertyDescriptor(process.versions, 'node')!;
+  t.after(() => Object.defineProperty(process.versions, 'node', originalNode));
   try {
-    assert.equal(await doctor(f.p, undefined, { cwd: f.root }), 1, 'missing installation manifest still fails as before');
-    const text = f.out(); assert.match(text, /Filesystem observation: unknown \| passive/); assert.match(text, /Write capability: untested/);
+    for (const version of ['25.99.99', '26.0.0']) {
+      Object.defineProperty(process.versions, 'node', { ...originalNode, value: version });
+      assert.equal(await doctor(f.p, undefined, { cwd: f.root }), 1, 'missing installation manifest still fails as before');
+      const text = f.out();
+      if (version === '26.0.0') {
+        assert.match(text, /Filesystem observation: unknown \| passive/); assert.match(text, /Write capability: untested/);
+      }
+      assert.ok(text.split('\n').includes(version === '26.0.0' ? 'PASS Node 26.0.0' : 'FAIL Node 25.99.99: Install Node 26.0.0 or newer'));
+    }
     assert.equal(fs.existsSync(join(f.root, '.factory/logs')), false);
     assert.ok(calls.length); assert.ok(calls.every(c => !/docker (?:run|start)|\b(?:op|pi|claude|gh|glab) /.test(c)));
   } finally { t.mock.restoreAll(); syncBuiltinESMExports(); }
