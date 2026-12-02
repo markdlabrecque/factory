@@ -112,7 +112,7 @@ export function launchctlStub(t: TestContext, p: ReturnType<typeof paths>) {
 // process (which has its own child) and a detached "ticket run", writes every pid to held.json, then waits. A project
 // whose dispatcher is `quick` just records that it ran and exits.
 export const HELD = `import { spawn } from 'node:child_process';
-import { existsSync, readlinkSync, writeFileSync, appendFileSync } from 'node:fs';
+import { existsSync, readlinkSync, writeFileSync, appendFileSync, renameSync } from 'node:fs';
 const dir = new URL('.', import.meta.url).pathname;
 appendFileSync(dir + 'ran.log', JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd(), pid: process.pid, stdin: (() => { try { return readlinkSync('/proc/self/fd/0'); } catch { return '?'; } })(),
   env: { PATH: process.env.PATH, SANDCASTLE_STATE_DIR: process.env.SANDCASTLE_STATE_DIR, FACTORY_SCHEDULED: process.env.FACTORY_SCHEDULED, HOME: process.env.HOME } }) + '\\n');
@@ -121,7 +121,9 @@ const shell = spawn('sh', ['-c', 'sleep 300 & wait'], { stdio: 'ignore' });
 const analysis = spawn(process.execPath, ['-e', "require('node:child_process').spawn('sleep', ['300'], { stdio: 'ignore' }); setInterval(() => {}, 1000)"], { stdio: 'ignore' });
 const ticket = spawn('sleep', ['300'], { detached: true, stdio: 'ignore' });
 ticket.unref();
-writeFileSync(dir + 'held.json', JSON.stringify({ dispatcher: process.pid, shell: shell.pid, analysis: analysis.pid, ticket: ticket.pid }));
+// Rename into place so a poller that sees held.json never reads it half-written.
+writeFileSync(dir + 'held.json.tmp', JSON.stringify({ dispatcher: process.pid, shell: shell.pid, analysis: analysis.pid, ticket: ticket.pid }));
+renameSync(dir + 'held.json.tmp', dir + 'held.json');
 setInterval(() => {}, 1000);
 `;
 export const QUICK = `#!/bin/sh\necho "$@" > "$PWD/.factory/quick.args"\npwd > "$PWD/.factory/quick.cwd"\n: > "$PWD/.factory/ran"\nexit "\${QUICK_EXIT:-0}"\n`;
