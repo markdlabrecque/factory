@@ -88,6 +88,26 @@ async function cleanup(lock: Lock, docker: DockerCommand): Promise<boolean> {
   } catch { return false; }
 }
 
+/** Read-only local identity and configured-user check. `image inspect` never pulls. */
+export async function inspectImageIdentity(o: { image: string; uid: number; gid: number; signal?: AbortSignal; docker?: DockerCommand }):
+  Promise<{ ok: true; imageId: string } | { ok: false; reason: string }> {
+  try {
+    const rows = JSON.parse(await (o.docker ?? dockerCommand)(['image', 'inspect', o.image], { timeout: 10000, signal: o.signal }));
+    if (rows.length !== 1 || !IMAGE_ID.test(rows[0]?.Id) || !new RegExp(`^${o.uid}(?::${o.gid})?$`).test(rows[0]?.Config?.User)) return { ok: false, reason: 'local image identity or configured user is unknown or mismatched' };
+    return { ok: true, imageId: rows[0].Id };
+  } catch { return { ok: false, reason: 'local image inspection failed' }; }
+}
+type CapabilityFields = { imageId: string; uid: number; gid: number; probeHash: string };
+const cacheFile = (stateDir: string, fields: CapabilityFields) => join(stateDir, 'capabilities', `${sha(JSON.stringify(fields))}.json`);
+/** Read-only: true only for a valid success record of these exact fields. Never creates, locks or probes. */
+export function cachedCapability(stateDir: string, fields: CapabilityFields): boolean {
+  try {
+    const saved = JSON.parse(readFileSync(cacheFile(stateDir, fields), 'utf8'));
+    return !!saved && !Array.isArray(saved) && Object.keys(saved).length === 5 && Object.entries(fields).every(([k, v]) => saved[k] === v)
+      && typeof saved.completedAt === 'string' && Number.isFinite(Date.parse(saved.completedAt)) && new Date(saved.completedAt).toISOString() === saved.completedAt;
+  } catch { return false; }
+}
+
 /** A cache is image capability only, never ticket verification or authorization to skip sandbox probes. */
 export async function checkImageCapabilities(o: { image: string; uid: number; gid: number; stateDir: string; signal?: AbortSignal;
   docker?: DockerCommand; probeHash?: string }): Promise<CapabilityResult> {
@@ -96,14 +116,11 @@ export async function checkImageCapabilities(o: { image: string; uid: number; gi
   if (typeof o.image !== 'string' || !o.image.trim() || typeof o.stateDir !== 'string' || !o.stateDir.trim()) return hold('explicit local image and state directory are required');
   if (!Number.isSafeInteger(o.uid) || o.uid <= 0 || !Number.isSafeInteger(o.gid) || o.gid <= 0) return hold('a non-root UID/GID is required');
   const docker = o.docker ?? dockerCommand;
-  let imageId: string;
-  try {
-    const rows = JSON.parse(await docker(['image', 'inspect', o.image], { timeout: 10000, signal: o.signal }));
-    if (rows.length !== 1 || !IMAGE_ID.test(rows[0]?.Id) || !new RegExp(`^${o.uid}(?::${o.gid})?$`).test(rows[0]?.Config?.User)) return hold('local image identity or configured user is unknown or mismatched');
-    imageId = rows[0].Id;
-  } catch { return hold('local image inspection failed'); }
+  const identity = await inspectImageIdentity({ ...o, docker });
+  if (!identity.ok) return hold(identity.reason);
+  const imageId = identity.imageId;
   const fields = { imageId, uid: o.uid, gid: o.gid, probeHash: o.probeHash ?? PROBE_HASH };
-  const key = sha(JSON.stringify(fields)), dir = join(o.stateDir, 'capabilities'), file = join(dir, `${key}.json`), lockDir = join(dir, `${key}.lock`);
+  const key = sha(JSON.stringify(fields)), dir = join(o.stateDir, 'capabilities'), file = cacheFile(o.stateDir, fields), lockDir = join(dir, `${key}.lock`);
   try { mkdirSync(dir, { recursive: true }); } catch { return hold('cache directory unavailable'); }
   // Check the lock before the cache: an uncertain older cleanup cannot be hidden by a success record.
   try { mkdirSync(lockDir); }
@@ -129,11 +146,7 @@ export async function checkImageCapabilities(o: { image: string; uid: number; gi
   let created = false, success = false, cached = false, reason = 'probe failed';
   try {
     writeFileSync(join(lockDir, 'owner.json'), JSON.stringify(lock), { flag: 'wx' });
-    try {
-      const saved = JSON.parse(readFileSync(file, 'utf8'));
-      cached = saved && !Array.isArray(saved) && Object.keys(saved).length === 5 && Object.entries(fields).every(([k, v]) => saved[k] === v)
-        && typeof saved.completedAt === 'string' && Number.isFinite(Date.parse(saved.completedAt)) && new Date(saved.completedAt).toISOString() === saved.completedAt;
-    } catch { /* malformed records safely re-probe under the owned lock */ }
+    cached = cachedCapability(o.stateDir, fields); // malformed records safely re-probe under the owned lock
     if (cached && !o.signal?.aborted) success = true;
     else {
       if (o.signal?.aborted) throw Error('cancelled');
