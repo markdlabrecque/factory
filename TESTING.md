@@ -99,6 +99,49 @@ A separate optional Docker smoke proof should use a disposable local repository 
 
 `node --test --test-name-pattern='copied batch submit' cli/test/shared-runtime.test.mts` exercises the copied submit and resume commands, installed gate, host delivery and a real disposable bare origin. Only tracker, Pi and engine boundaries are synthetic. It checks an over-1-MiB irrelevant file, on-demand role context, each landed candidate’s exact pinned test and two reviews, a known owned-head advance during review that invalidates the stale candidate, prerequisite order, three rejected candidates, unrelated successes, a labelled outsider, incomplete tracker completion after Git landing, and historical readback after a human moves the branch. This tests packaging and coordination, not provider judgment, real Docker containment, live tracker policy or operator acceptance.
 
+## Preserving same-ticket rerun
+
+```sh
+node --test cli/test/batch-rerun.test.mts cli/test/logs.test.mts cli/test/retry.test.mts cli/test/supervisor-admission.test.mts board/execution-events.test.mts
+```
+
+Cheap policy units own the pre-proposal exclusions and schema/budget/claim fences;
+private filesystem/SQLite checks own raw ownership, ready deltas, consumed attempts,
+foreign/corrupt/absent journals, missing/zero admission generations, a lost or unsafe
+shared ledger (including after reservation), unknown schema/row envelopes, publication,
+conflicting snapshots, active/unknown ownership, capacity and engine-cleanup holds.
+A frozen actual v2 reader/writer refuses v3 without overwriting its durable fence.
+An IPC-gated process boundary races explicit requests, kills the winner after durable
+reservation, and interrupts named resume after snapshot, ref settlement and projection
+publication, including death with a tagged pre-normal managed entry. Its exact
+pre-execution handoff receipt is checked; unrelated/post-normal orphans do not reap.
+A syscall-injected post-rename error proves that visible projection bytes do
+not release the fence. Conversion is killed before any worker can start: later named
+resume never relaunches or advances generations again. Provisional projection emits
+no admission event; confirmed normal receipt recovery emits exactly one new identity. An unadmitted competing intent
+cannot steal the reservation; a marked/unconfirmed push stays held. These are
+transaction/fault-boundary proofs, not power-loss experiments or cross-service atomicity.
+No sleep-based race, production bypass flag or alternate scheduler is used.
+
+One copied installed two-run journey stops before proposal, advances the fixture's
+configured source, explicitly submits the exact predecessor/execution selectors, and
+lands the successor candidate through its pinned checks and both reviews. Before the
+preservation baseline, that disposable stopped run is represented in the prior writer's
+legacy raw/log layout (including a 0644 ticket log); archived lookup verifies its retained
+hash and explicit legacy attribution while the successor uses its own scoped log. This
+is a fixture representation, not execution of an older producer or a live record edit. It checks
+unchanged predecessor evidence/ref/log hashes and byte-identical archived raw JSON,
+fresh identity/history, current vs archived logs, append-only telemetry identities and
+inert terminal resume/tick. The process fixture separately checks inert direct dispatch.
+Engine inventory, provider, tracker and review judgments are synthetic; disposable real
+Git, SQLite, process death, private files and installed runtime imports are exercised.
+Test HOME/FACTORY_HOME/PATH and scratch are isolated; the simulated checkout adapter
+relocates its host tempfiles below the fixture root without changing asserted production
+argv. Logs units cover missing-scoped-log non-fallback and follow attachment; retry units
+prove batch-owned raw bytes cannot be deleted. No real Docker/provider/tracker/service,
+writer rollout, Board retry feature or historical root-cause diagnosis is proven.
+The complete four commit shards and separate bounded browser lifecycle remain required.
+
 ## Exact batch delivery
 
 `node --test cli/test/batch-delivery.test.mts` covers the evidence policy and admitted host delivery. Unit mutations invalidate each receipt and binding independently. The GitHub/GitLab process fixtures run the actual producer, record the SHA checked out by the test, update disposable bare Git and observe tracker state using strict fixture-only commands. They cover known advancement after approval, conflicting and unexplained movement, protection refusal, parent edits, process death after push, positive-receipt loss despite a matching remote ref, and tracker failure after confirmed landing. The parent relation is changed after approval to a foreign or unverifiable repository with a same-number local decoy. Other cases disconnect the tracker at settlement, acknowledge an update without changing issue state, and advance the actual owned tip to a descendant. `cli/test/recovery-claim.test.mts` kills a real mutex holder, gates several competing processes, and checks that a removed/replaced marker cannot admit a second writer or be deleted by its predecessor. Separate processes try to revoke the real admission claim both before lock acquisition and immediately before Git/tracker command launch. Crash/readback fixtures exercise transient pre-intent reads, post-landing parent/claim revocation, image drift, and durable exhaustion of a rebuilt gate. The only host gate reuses the configured synthetic `check.cjs`; no live agent, tracker, service manager or container runs. `orchestrator/{handoff,recovery-runner,delivery,delivery-followup}.test.mts` exercise reserved-ref refusal at the legacy write and reconciliation boundaries. These tests do not prove real provider judgment, service availability or cross-service atomicity.

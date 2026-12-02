@@ -134,7 +134,7 @@ export function reserveAcceptanceBaseline(input: BaselineRequest, authorization:
     if (admission.supervisorExclusion(tx.state,r.project.tracker.project,r.project.root) || Object.values(tx.state.entries).some(e=>admission.admissionConflict(e.project,r.project) && e.id!==r.candidate?.entry)) throw Error('Baseline project held by managed/supervisor work');
     const runs=readRuns(r.stateDir,false).filter(run=>![...board.TERMINAL,...board.PARKED].includes(run.stage));
     const claims=Object.entries(tx.state.claims).filter(([,c])=>admission.claimLive(c));
-    if (baselines.some(b=>admission.admissionConflict(b.project,r.project)) || claims.some(([k,c])=>c.project===r.project.tracker.project && k!==r.candidate?.key) || runs.some(run=>run.project===r.project.tracker.project && run.key!==r.candidate?.key)) throw Error('Baseline project held by work/cleanup');
+    if (baselines.some(b=>admission.admissionConflict(b.project,r.project)) || claims.some(([k,c])=>admission.rerunConflict(c,r.project.tracker.project,r.project.root) || c.project===r.project.tracker.project && k!==r.candidate?.key) || runs.some(run=>run.project===r.project.tracker.project && run.key!==r.candidate?.key)) throw Error('Baseline project held by work/cleanup');
     if (new Set([...claims.map(([k])=>k),...runs.map(run=>run.key)]).size+baselines.length>=r.cap) throw Error('Baseline capacity held');
     // Reserve FIRST. Any crash or filesystem failure from here retains capacity; no rollback by PID/age.
     admission.writeBaselineReservations(r.stateDir,[...baselines,reservation]);

@@ -1,4 +1,4 @@
-// Shared v2 exclusion covers managed entries, durable supervisor holds and separate durable baseline reservations.
+// Shared v3 exclusion covers managed entries, durable supervisor holds, rerun transitions and baseline reservations.
 // Baselines use the same transaction lock, survive controller death and consume capacity until exact engine cleanup.
 // Persisted writers may defer observational callbacks until every admission critical section has exited.
 // Admission reads fail closed on malformed stores or IO uncertainty; only ENOENT means absent.
@@ -12,12 +12,11 @@ import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFi
 import { dirname, join, resolve } from "node:path";
 
 // The admission record (slice four, #75): the one durable source of run claims, shared by every project in a run-state
-// folder. `<stateDir>/admission/state.json` (folder 0700, file 0600, version 2; validated v1 migrates on the next commit) holds:
-// - `claims`, by run key (`<project>--<iid>`): a token, the project and ticket, the kind (`normal` for a dispatched
-//   launch, `recovery` for a repair attempt), the owning process (pid plus its start identity, so a reused pid is not
-//   mistaken for the owner) and, for recovery, the attempt's UUID. A normal claim lives while its owner does. A recovery
-//   claim is never released by its owner dying: only the recovery launcher's settle step releases it, after the
-//   attempt's exact container is confirmed gone (cli/src/recovery-run.mts).
+// folder. `<stateDir>/admission/state.json` (folder 0700, file 0600, version 3; validated v1/v2 migrate on the next commit) holds:
+// - `claims`, by run key (`<project>--<iid>`): exact token and process-start ownership. Normal/delivery claims
+//   follow owner liveness; recovery and rerun claims survive owner death. Recovery settlement requires confirmed
+//   exact-container cleanup (cli/src/recovery-run.mts); rerun conversion requires the host's predecessor CAS and
+//   durable preservation/projection protocol (cli/src/batch-rerun.mts). Generic release cannot consume a rerun fence.
 // - `generations`: per project, a counter that every normal admission increments. The jam confirmation (#61, cli/src/jam-detect.mts) compares it across
 //   passes, so a normal launch breaks a pending jam confirmation (cli/src/recovery-state.mts).
 // - `recovery`: per project, the number of recovery attempts admitted and the admitted attempts whose charge has not yet
@@ -30,7 +29,13 @@ import { dirname, join, resolve } from "node:path";
 // unknown version fails closed: nothing is claimed and the file is never overwritten. readAdmission never writes.
 // Import-safe and dependency-free apart from Node, so factory init copies it next to board.mts (cli/src/scaffold.mts).
 
-export type ClaimKind = "normal" | "recovery" | "delivery";
+export type ClaimKind = "normal" | "recovery" | "delivery" | "rerun";
+/** Host-created transition authority, not repair authority. Never reap by PID or age. */
+export interface RerunBinding { batch: string; predecessor: string; execution: string; digest: string; root: string }
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const validRerunBinding = (r: any): r is RerunBinding => !!r && Object.keys(r).sort().join() === 'batch,digest,execution,predecessor,root'
+  && [r.batch,r.predecessor,r.execution].every(v => typeof v === 'string' && uuid.test(v))
+  && r.batch !== r.predecessor && typeof r.digest==='string' && /^[a-f0-9]{64}$/.test(r.digest) && typeof r.root === 'string' && resolve(r.root) === r.root;
 /** A process: its pid and, where the platform tells, when it started (to tell a reused pid apart). */
 export type Owner = { pid: number; start?: string };
 export interface AdmissionClaim {
@@ -42,6 +47,8 @@ export interface AdmissionClaim {
   at: string;
   /** Recovery only: the attempt's UUID. */
   attempt?: string;
+  /** Rerun only: exact predecessor CAS and successor namespace. */
+  rerun?: RerunBinding;
 }
 /** A recovery attempt admitted with its claim, whose charge is still to be applied to the project's recovery record. */
 export interface AdmittedAttempt {
@@ -55,7 +62,7 @@ export interface AdmittedAttempt {
   record?: string;
 }
 export interface AdmissionIdentity { root: string; tracker: { kind: 'github' | 'gitlab'; host: string; project: string } }
-export interface ManagedEntry { id: string; project: AdmissionIdentity; owner: Owner }
+export interface ManagedEntry { id: string; project: AdmissionIdentity; owner: Owner; rerunBatch?:string }
 export interface SupervisorHold extends ManagedEntry {
   invocationId: string;
   fence: string;
@@ -63,7 +70,7 @@ export interface SupervisorHold extends ManagedEntry {
   settled: string[];
 }
 export interface AdmissionState {
-  version: 2;
+  version: 3;
   supervisorHolds: Record<string, SupervisorHold>;
   entries: Record<string, ManagedEntry>;
   claims: Record<string, AdmissionClaim>;
@@ -74,7 +81,7 @@ export interface AdmissionState {
 export const keyFor = (iid: string, proj?: string) => (proj ? `${proj.replace(/[^A-Za-z0-9._-]+/g, "_")}--${iid}` : iid);
 export const admissionDir = (stateDir: string) => join(stateDir, "admission");
 export const admissionFile = (stateDir: string) => join(admissionDir(stateDir), "state.json");
-export const emptyAdmission = (): AdmissionState => ({ version: 2, supervisorHolds: {}, entries: {}, claims: {}, generations: {}, recovery: {} });
+export const emptyAdmission = (): AdmissionState => ({ version: 3, supervisorHolds: {}, entries: {}, claims: {}, generations: {}, recovery: {} });
 export const newToken = () => randomUUID();
 
 /** Separate pre-implementation reservations, NOT run claims or recovery attempts. Never reap by PID/age.
@@ -145,8 +152,8 @@ export function ownerState(o: Owner): "alive" | "dead" | "unknown" {
   if (o.start && o.start !== start) return "dead";
   return o.start ? "alive" : "unknown";
 }
-/** A claim that still holds: every recovery claim (released only by settling), and a normal claim whose owner may run. */
-export const claimLive = (c: AdmissionClaim) => c.kind === "recovery" || ownerState(c.owner) !== "dead";
+/** Recovery/explicit rerun fences survive owner death; ordinary claims hold while their owner may run. */
+export const claimLive = (c: AdmissionClaim) => c.kind === "recovery" || c.kind === "rerun" || ownerState(c.owner) !== "dead";
 
 // ---- the record ------------------------------------------------------------------------------------------------------
 
@@ -169,15 +176,17 @@ export function readAdmission(stateDir: string): AdmissionState {
 }
 /** Pure compatible decode: v1's accounting collections are preserved; exclusion fields cannot hide in v1. */
 export function migrateAdmission(d: any, file = 'admission/state.json'): AdmissionState {
-  const ok = isObj(d) && (d.version === 1 || d.version === 2)
+  const ok = isObj(d) && (d.version === 1 || d.version === 2 || d.version === 3)
     && Object.keys(d).sort().join() === (d.version === 1 ? ['version','claims','generations','recovery'] : ['version','claims','generations','recovery','entries','supervisorHolds']).sort().join()
     && (d.version === 1 ? !('supervisorHolds' in d) && !('entries' in d) :
-      isObj(d.supervisorHolds) && Object.entries<any>(d.supervisorHolds).every(([id, h]) => validEntry(h) && id === h.id
+      isObj(d.supervisorHolds) && Object.entries<any>(d.supervisorHolds).every(([id, h]) => validEntry(h) && id === h.id && h.rerunBatch===undefined
         && str(h.invocationId) && str(h.fence) && Array.isArray(h.pending) && h.pending.every(str) && Array.isArray(h.settled) && h.settled.every(str))
-      && isObj(d.entries) && Object.entries<any>(d.entries).every(([id, e]) => validEntry(e) && id === e.id))
+      && isObj(d.entries) && Object.entries<any>(d.entries).every(([id, e]) => validEntry(e) && id === e.id && (e.rerunBatch===undefined || d.version===3 && uuid.test(e.rerunBatch) && uuid.test(id) && str(e.owner.start))))
     && isObj(d.claims) && Object.entries<any>(d.claims).every(([k, c]) => isObj(c) && str(c.token) && typeof c.project === "string" && str(c.iid)
-      && k === keyFor(c.iid, c.project) && (c.kind === "normal" || c.kind === "recovery" || c.kind === "delivery") && validOwner(c.owner) && str(c.at)
-      && optStr(c.attempt) && (c.kind !== "recovery" || str(c.attempt)))
+      && k === keyFor(c.iid, c.project) && (c.kind === "normal" || c.kind === "recovery" || c.kind === "delivery" || d.version === 3 && c.kind === "rerun") && validOwner(c.owner) && str(c.at)
+      && optStr(c.attempt) && (c.kind !== "recovery" || str(c.attempt))
+      && (c.kind === 'rerun' ? validRerunBinding(c.rerun) && uuid.test(c.token) && /^[1-9]\d*$/.test(c.iid) && Number.isSafeInteger(Number(c.iid))
+        && !!c.project && c.owner.pid>0 && str(c.owner.start) && c.attempt===undefined : c.rerun === undefined))
     && isObj(d.generations) && Object.values(d.generations).every((g) => Number.isInteger(g) && (g as number) >= 0)
     && isObj(d.recovery) && Object.values<any>(d.recovery).every((r) => isObj(r) && Number.isInteger(r.admitted) && r.admitted >= 0
       && (r.candidates === undefined || isObj(r.candidates) && Object.entries(r.candidates).every(([id, attempt]) => /^[a-f0-9]{64}$/.test(id) && str(attempt)))
@@ -185,8 +194,8 @@ export function migrateAdmission(d: any, file = 'admission/state.json'): Admissi
         && optStr(a.branch) && optStr(a.log) && optStr(a.container) && optStr(a.record)));
   if (!ok) throw new Error(`Unsupported admission record: ${file}. Nothing is admitted until it is fixed; Factory will not overwrite it.`);
   // Explicit compatible migration: preserve the original collections (including candidate and pending charges).
-  // Read-only callers do not publish a migration. Old readers reject the version on the next v2 commit.
-  return d.version === 1 ? { ...d, version: 2, supervisorHolds: {}, entries: {} } : d;
+  // Read-only callers do not publish a migration. Older strict readers reject v3 on the next commit; rollout must quiesce all old writers.
+  return d.version === 1 ? { ...d, version: 3, supervisorHolds: {}, entries: {} } : { ...d, version: 3 };
 }
 
 export function validAdmissionIdentity(p: any): p is AdmissionIdentity {
@@ -199,6 +208,9 @@ const validEntry = (e: any): boolean => isObj(e) && str(e.id) && validAdmissionI
 export function admissionConflict(a: AdmissionIdentity, b: AdmissionIdentity): boolean {
   return a.root === b.root || keyFor('namespace', a.tracker.project) === keyFor('namespace', b.tracker.project);
 }
+export function rerunConflict(c: AdmissionClaim, tracker?: string, root?: string): boolean {
+  return c.kind === 'rerun' && (keyFor('namespace', c.project) === keyFor('namespace', tracker) || c.rerun?.root === root);
+}
 /** Unknown identity never establishes that an existing hold belongs to somebody else. */
 export function supervisorExclusion(s: AdmissionState, tracker?: string, root?: string): string | undefined {
   const hold = Object.values(s.supervisorHolds).find(h => !tracker || !root || h.project.root === root
@@ -208,8 +220,8 @@ export function supervisorExclusion(s: AdmissionState, tracker?: string, root?: 
 /** Short synchronous admission transaction only; callers own subprocess lifetime outside this lock.
  * Entries survive owner death: an exited controller does not prove its descendants or handoff settled.
  * A refusal observer runs under the same lock; no entry is created and no admission state committed. */
-export function claimManagedEntry(dir: string, project: AdmissionIdentity, onRefused?: (reason:string,state:Readonly<AdmissionState>)=>void): string {
-  if (!validAdmissionIdentity(project)) throw Error('Managed entry identity unknown');
+export function claimManagedEntry(dir: string, project: AdmissionIdentity, onRefused?: (reason:string,state:Readonly<AdmissionState>)=>void, rerunBatch?:string): string {
+  if (!validAdmissionIdentity(project) || rerunBatch!==undefined && !uuid.test(rerunBatch)) throw Error('Managed entry identity unknown');
   project = { root: realpathSync(project.root), tracker: { ...project.tracker, host: project.tracker.host.toLowerCase() } };
   return withAdmission(dir, tx => {
     const reason = supervisorExclusion(tx.state, project.tracker.project, project.root);
@@ -218,12 +230,14 @@ export function claimManagedEntry(dir: string, project: AdmissionIdentity, onRef
       throw Error(message);
     };
     if (reason) refuse(reason);
+    const transition=Object.values(tx.state.claims).find(c=>rerunConflict(c,project.tracker.project,project.root));
+    if(transition && transition.rerun?.batch!==rerunBatch)refuse(`Project held by preserving rerun ${transition.rerun?.batch}; resume that batch explicitly`);
     let baselines:BaselineReservation[];
     try { baselines=readBaselineReservations(dir); } catch(error) { return refuse((error as Error).message); }
     if (baselines.some(b => admissionConflict(b.project, project))) refuse('Project held by acceptance baseline cleanup');
     const owner = ownerOf(process.pid);
     if (!owner.start) refuse('Managed entry owner unknown');
-    const id = newToken(); tx.state.entries[id] = { id, project: structuredClone(project), owner }; tx.commit(); return id;
+    const id = newToken(); tx.state.entries[id] = { id, project: structuredClone(project), owner, ...(rerunBatch?{rerunBatch}:{}) }; tx.commit(); return id;
   });
 }
 export function releaseManagedEntry(dir: string, id: string): boolean {
@@ -375,7 +389,7 @@ export function withAdmission<T>(stateDir: string, fn: (tx: AdmissionTx) => T): 
     const tx: AdmissionTx = {
       state,
       commit() {
-        if (state.version !== 2) throw Error('Admission downgrade is unsupported');
+        if (state.version !== 3) throw Error('Admission downgrade is unsupported');
         migrateAdmission(state); // Writers validate the complete mandatory exclusion schema too.
         for (const [k, c] of Object.entries(state.claims)) if (!claimLive(c)) delete state.claims[k];
         writeDurable(admissionFile(stateDir), JSON.stringify(state, null, 2) + "\n");
@@ -389,7 +403,7 @@ export function withAdmission<T>(stateDir: string, fn: (tx: AdmissionTx) => T): 
 export function transferClaim(stateDir: string, key: string, token: string, pid: number, from?: number): boolean {
   return withAdmission(stateDir, (tx) => {
     const c = tx.state.claims[key];
-    if (!c || c.token !== token || (from !== undefined && c.owner.pid !== from)) return false;
+    if (!c || c.kind === 'rerun' || c.token !== token || (from !== undefined && c.owner.pid !== from)) return false;
     if (supervisorExclusion(tx.state, c.project, realpathSync(process.env.FACTORY_PROJECT_ROOT ?? process.cwd()))) return false;
     c.owner = ownerOf(pid);
     tx.commit();
@@ -401,7 +415,7 @@ export function transferClaim(stateDir: string, key: string, token: string, pid:
 export function releaseClaim(stateDir: string, key: string, token: string, kind?: ClaimKind): boolean {
   return withAdmission(stateDir, (tx) => {
     const c = tx.state.claims[key];
-    if (!c || c.token !== token || (kind && c.kind !== kind)) return false;
+    if (!c || c.kind === 'rerun' || c.token !== token || (kind && c.kind !== kind)) return false;
     delete tx.state.claims[key];
     tx.commit();
     return true;

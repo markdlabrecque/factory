@@ -37,14 +37,15 @@ export async function installBatchFixture(root:string,testArgv:string[],decide:(
       fs.writeFileSync(file(id),JSON.stringify({row,cmd:args[pos+1],args:args.slice(pos+3)}));console.log(id);
     }else if(args[0]==='container'&&args[1]==='inspect')console.log(JSON.stringify([get(args[2]).row]));
     else if(args[0]==='container'&&args[1]==='ls'){
-      for(const id of fs.readdirSync(dir))if(['id='+id,'name=^'+get(id).row.Name+'$'].includes(args.at(-1)))console.log(id);
+      for(const id of fs.readdirSync(dir))if(['id='+id,'name=^'+get(id).row.Name+'$','label=factory.batch.checkout'].includes(args.at(-1)))console.log(id);
     }else if(args[0]==='rm'){
       if(fs.existsSync(path.join(dir,'../refuse-cleanup')))process.exit(1);
       fs.unlinkSync(file(args[2]));console.log(args[2]);
     }
     else if(args[0]==='start'){
       const run=get(args[2]);assert.notEqual(run.row.Config.Labels['factory.batch.checkout'],'foreign');
-      const r=require('node:child_process').spawnSync(run.cmd,run.args,{stdio:'inherit',env:{...process.env,OPENAI_API_KEY:'image-sentinel',CLAUDE_CODE_OAUTH_TOKEN:'image-sentinel',GH_TOKEN:'image-sentinel'}});process.exit(r.status??1);
+      const executionArgs=[...run.args];executionArgs.splice(3,0,${JSON.stringify('TMPDIR='+root)}); // Relocate the simulated container's host scratch; asserted production argv above is unchanged.
+      const r=require('node:child_process').spawnSync(run.cmd,executionArgs,{stdio:'inherit',env:{...process.env,OPENAI_API_KEY:'image-sentinel',CLAUDE_CODE_OAUTH_TOKEN:'image-sentinel',GH_TOKEN:'image-sentinel'}});process.exit(r.status??1);
     }else throw Error('Unexpected Docker argv: '+args);`);
   await new Promise<void>((ok,no)=>{server.once('error',no);server.listen(0,'127.0.0.1',ok)});
   const close=()=>{for(const socket of sockets)socket.destroy();server.close()};

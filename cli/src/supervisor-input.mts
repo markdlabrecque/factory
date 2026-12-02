@@ -17,7 +17,7 @@ const { supervisorHash, sourceHash, validateReviewInput } = await import(flat ? 
 const { ticketContextHash } = await import(flat ? './ticket-context.mts' : '../../orchestrator/ticket-context.mts');
 const { diagnosisBasis } = await import(flat ? './supervisor.mts' : '../../orchestrator/supervisor.mts');
 const { requireProjectLayout } = await import(flat ? './project-layout.mts' : '../../orchestrator/project-layout.mts');
-const { keyFor, admissionConflict, migrateAdmission } = await import(flat ? './admission.mts' : '../../board/admission.mts');
+const { keyFor, admissionConflict, rerunConflict, migrateAdmission } = await import(flat ? './admission.mts' : '../../board/admission.mts');
 const { projectId, receiptFile, canonicalWorktree } = await import(flat ? './ownership.mts' : '../../orchestrator/ownership.mts');
 const { decodeAttemptRecord, attemptEvidence, attemptGitDir } = await import(flat ? './recovery.mts' : '../../orchestrator/recovery.mts');
 const { validateReport } = await import(flat ? './verification.mts' : '../../orchestrator/verification.mts');
@@ -118,7 +118,7 @@ export function supervisorInputOwnership(admission: AdmissionState, project: Pro
   const foreign = Object.values(admission.supervisorHolds).filter(h => h.id !== expected?.id && conflicts(h.project));
   if (foreign.length) return hold('conflicting foreign supervisor hold retains project ownership');
   const entries = Object.values(admission.entries).filter(e => conflicts(e.project));
-  const claims = Object.values(admission.claims).filter(e => keyFor('',e.project) === keyFor('',project.tracker.project));
+  const claims = Object.values(admission.claims).filter(e => keyFor('',e.project) === keyFor('',project.tracker.project) || rerunConflict(e,project.tracker.project,project.root));
   const recovery = admission.recovery[project.tracker.project] ?? null;
   if (entries.length || claims.length || recovery?.pending.length) return hold('managed entry/claim/unsettled recovery retains project ownership');
   return { generation, entries, claims, recovery };
@@ -173,7 +173,7 @@ export function collectSupervisorInput(o: SupervisorInputOptions): { snapshot: S
   const admissionPath = join(state,'admission','state.json');
   const ownership = () => {
     const raw = readSupervisorOriginal(admissionPath), parsed = JSON.parse(raw);
-    if (parsed.version !== 2) return hold('legacy admission cannot establish definitive managed ownership');
+    if (parsed.version !== 2 && parsed.version !== 3) return hold('legacy admission cannot establish definitive managed ownership');
     return supervisorInputOwnership(migrateAdmission(parsed),project,expectedOwnHold);
   };
   const owner = ownership();

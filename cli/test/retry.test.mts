@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { paths } from '../src/paths.mts';
@@ -60,6 +60,14 @@ test('refuses done, live and queued runs, and a ticket with no record', async t 
   await assert.rejects(retry(p, '3', { cwd: root }), /queued/);
   await assert.rejects(retry(p, '9', { cwd: root }), /No run record for #9/);
   for (const f of kept) assert.equal(existsSync(f), true);
+});
+
+test('batch-owned stopped runs retain exact bytes and give explicit preserving-submit guidance',async t=>{
+  const {p,root,record}=fixture(t), file=record(8,'stopped');
+  const run={...JSON.parse(readFileSync(file,'utf8')),executionId:'11111111-1111-4111-8111-111111111111',batchMember:{id:'22222222-2222-4222-8222-222222222222'}};
+  const raw=JSON.stringify(run);writeFileSync(file,raw);
+  await assert.rejects(retry(p,'8',{cwd:root}),/batch submit site 8 --rerun-from .* --execution/);
+  assert.equal(readFileSync(file,'utf8'),raw);
 });
 
 test('the CLI takes the ticket and --project, and rejects extra arguments', t => {

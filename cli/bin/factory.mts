@@ -48,7 +48,7 @@ import { scheduleBackend } from '../src/platform/scheduler.mts';
 const USAGE = `factory install [--link]
 factory doctor [--project <name|path>] [--probe-filesystem] [--json]
 factory board start|stop|status
-factory batch submit <project> <ticket-id>...
+factory batch submit <project> <ticket-id>... [--rerun-from <batch-id> --execution <execution-id>]
 factory batch resume <project> <batch-id>
 factory batch check <project> [<ticket>] [--json]
 factory uninstall [--dry-run] [--purge | --keep-state]
@@ -60,7 +60,7 @@ factory tick --project <name> --batch <id>
 factory run <ticket> [--project <name>]
 factory retry <ticket> [--project <name>]
 factory status [--json] [--project <name>]
-factory logs [ticket] [-f] [--recovery] [--project <name>]
+factory logs [ticket] [-f] [--recovery | --batch <id>] [--project <name>]
 factory update --dry-run|--apply [--project <name|path>] [--json]
 factory workflow status --source <Factory-checkout> [--project <name|path>] [--docker-socket <local-path>] [--json]
 factory recovery status|reset|review [--project <name|path>] [--json (status)] [--confirm (review)]
@@ -89,7 +89,7 @@ const SCHEMAS: Record<string, Record<string, { type: 'boolean' | 'string'; short
   run: { project: { type: 'string' } },
   retry: { project: { type: 'string' } },
   status: { json: { type: 'boolean' }, project: { type: 'string' } },
-  logs: { follow: { type: 'boolean', short: 'f' }, recovery: { type: 'boolean' }, project: { type: 'string' } },
+  logs: { follow: { type: 'boolean', short: 'f' }, recovery: { type: 'boolean' }, project: { type: 'string' }, batch:{type:'string'} },
   update: { 'dry-run': { type: 'boolean' }, apply: { type: 'boolean' }, json: { type: 'boolean' }, project: { type: 'string' } },
   workflow: { source: { type: 'string' }, project: { type: 'string' }, 'docker-socket': { type: 'string' }, json: { type: 'boolean' } },
   recovery: { json: { type: 'boolean' }, confirm: { type: 'boolean' }, project: { type: 'string' } },
@@ -101,7 +101,7 @@ const SCHEMAS: Record<string, Record<string, { type: 'boolean' | 'string'; short
   selection: { project: { type: 'string' }, json: { type: 'boolean' } },
   config: { project: { type: 'string' }, json: { type: 'boolean' } },
   telemetry: { project: { type: 'string' }, ticket: { type: 'string' }, since: { type: 'string' }, format: { type: 'string' } },
-  batch: { json: { type: 'boolean' } }, tick: { project:{type:'string'}, batch:{type:'string'} }, supervise: {},
+  batch: { json: { type: 'boolean' }, 'rerun-from': {type:'string'}, execution:{type:'string'} }, tick: { project:{type:'string'}, batch:{type:'string'} }, supervise: {},
 };
 try {
   const [command, ...rest] = process.argv.slice(2);
@@ -124,7 +124,7 @@ try {
       await init(p, first, v);
     } else if (command === 'logs') {
       if (second || extra.length) throw new Error('Unexpected arguments');
-      await logs(p, first, { project: v.project, follow: v.follow, recovery: v.recovery });
+      await logs(p, first, { project: v.project, follow: v.follow, recovery: v.recovery, batch:v.batch });
     } else if (command === 'run') {
       if (second || extra.length) throw new Error('Unexpected arguments');
       process.exitCode = await run(p, first, { project: v.project });

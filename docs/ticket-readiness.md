@@ -16,6 +16,15 @@ A known-dead run PID with no live claim does not consume a batch execution slot.
 
 **Delivery handoff:** `dispatchBatch(paths, project, id, observe)` accepts a trusted host `DeliveryObserver` (`orchestrator/batch-selection.mts`), never worker or CLI input. A host delivery consumer collecting the original requirements should use `commandContextSource(identity, projectId, env, owned.repositoryId)` for the same GitHub or GitLab parent binding. The observer receives the checked repository ID, owned destination, expected head, batch ID and member IID. Return `landed` only after independently reconciling actual delivery of that member’s exact commit on that branch and observing it included at the specified head; return `unstarted`, `stopped`, `waiting` or `unknown` with an actionable reason otherwise. The selector checks the returned identities and never advances a ref. The installed commands use the host delivery observer. Missing or uncertain delivery cannot release a dependant. Submit and resume continue while claims make progress; explicit dispatch and tick take a single pass. There is no background wake or automatic onward merge.
 
+### Explicit preserving rerun admission
+
+The [preserving-rerun operator contract](factory-cli.md#preserving-a-stopped-execution)
+owns the explicit selectors, narrow eligibility, historical evidence and interruption
+rules. A successor still undergoes the current policy, input and readiness checks above;
+preserved predecessor evidence is not readiness or launch authority. See also the
+[shared admission compatibility contract](factory-cli.md#shared-admission-compatibility-and-supervisor-exclusion)
+for the coordinated writer upgrade.
+
 ## Acceptance contract foundation
 
 The following preparation gates apply outside explicit batch dispatch.
