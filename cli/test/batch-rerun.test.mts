@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, fork, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, readdirSync, writeFileSync, rmSync, mkdirSync, mkdtempSync, cpSync, chmodSync, symlinkSync, linkSync, existsSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, rmSync, mkdirSync, mkdtempSync, cpSync, chmodSync, symlinkSync, linkSync, existsSync, renameSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -201,11 +201,17 @@ test('copied batch submit explicitly preserves a stopped execution and delivers 
     const first=await cli(['submit','project','1'],{UNBLOCK:'1'});
     assert.equal(first.status,'handed-off',JSON.stringify(first));
     assert.equal(first.outcomes[0].status,'stopped');assert.equal(first.outcomes[0].gate,'not-observed');
-    const run=join(p.state,'org_project--1.json'), raw=readFileSync(run), old=JSON.parse(raw.toString());
+    const run=join(p.state,'org_project--1.json'), produced=JSON.parse(readFileSync(run,'utf8'));
+    // Represent the previous writer's legacy layout in this disposable fixture, BEFORE the preservation baseline.
+    // The first stop still traverses the installed producer; no old writer or live record is modified.
+    const oldLog=join(root,'.factory/logs','run-1.log');
+    renameSync(join(root,'.factory/logs',`run-1-${produced.executionId}.log`),oldLog);chmodSync(oldLog,0o644);
+    delete produced.batchMember.logVersion;writeFileSync(run,JSON.stringify(produced,null,2));
+    const raw=readFileSync(run), old=JSON.parse(raw.toString());
     const dir=join(p.state,'batches',first.id);
     const files=readdirSync(dir,{recursive:true,withFileTypes:true}).filter(e=>e.isFile()).map(e=>join(e.parentPath,e.name));
     const hashes=new Map(files.map(file=>[file,hash(file)]));
-    const oldLog=join(root,'.factory/logs',`run-1-${old.executionId}.log`), oldLogHash=hash(oldLog);
+    const oldLogHash=hash(oldLog);
     rmSync(stop);
     const freshSource=git(root,'commit-tree',git(root,'rev-parse',first.sourceSha+'^{tree}'),'-p',first.sourceSha,'-m','fresh configured source');
     git(root,'push','origin',`${freshSource}:refs/heads/main`);
@@ -228,7 +234,10 @@ test('copied batch submit explicitly preserves a stopped execution and delivers 
     assert.match(readFileSync(newLog,'utf8'),new RegExp(`execution ${fresh.executionId}`));
     const command=(...args:string[])=>execFileSync(process.execPath,[p.bin,...args],{env,cwd:root,encoding:'utf8',stdio:['ignore','pipe','pipe']});
     assert.equal(command('logs','1','--project','project'),readFileSync(newLog,'utf8'));
-    assert.equal(command('logs','1','--project','project','--batch',first.id),readFileSync(oldLog,'utf8'));
+    const archivedLog=spawnSync(process.execPath,[p.bin,'logs','1','--project','project','--batch',first.id],{env,cwd:root,encoding:'utf8'});
+    assert.equal(archivedLog.status,0,archivedLog.stderr);assert.equal(archivedLog.stdout,readFileSync(oldLog,'utf8'));assert.match(archivedLog.stderr,/legacy ticket-scoped log/);
+    const provenance=JSON.parse(readFileSync(join(dir,'member-1/provenance.json'),'utf8'));
+    assert.equal(provenance.log.attribution,'legacy-ticket-scoped');assert.equal(provenance.log.digest,oldLogHash);assert.equal(statSync(oldLog).mode&0o777,0o644);
     assert.equal(command('logs','1','--project','project','--batch',second.id),readFileSync(newLog,'utf8'));
     const telemetry=exportEvents(p.state,{project:'org/project',ticket:'1'}).events;
     assert.equal(telemetry.filter(e=>e.executionId===old.executionId&&e.eventKind==='execution-admitted').length,1);

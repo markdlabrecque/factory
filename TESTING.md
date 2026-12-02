@@ -125,7 +125,11 @@ No sleep-based race, production bypass flag or alternate scheduler is used.
 
 One copied installed two-run journey stops before proposal, advances the fixture's
 configured source, explicitly submits the exact predecessor/execution selectors, and
-lands the successor candidate through its pinned checks and both reviews. It checks
+lands the successor candidate through its pinned checks and both reviews. Before the
+preservation baseline, that disposable stopped run is represented in the prior writer's
+legacy raw/log layout (including a 0644 ticket log); archived lookup verifies its retained
+hash and explicit legacy attribution while the successor uses its own scoped log. This
+is a fixture representation, not execution of an older producer or a live record edit. It checks
 unchanged predecessor evidence/ref/log hashes and byte-identical archived raw JSON,
 fresh identity/history, current vs archived logs, append-only telemetry identities and
 inert terminal resume/tick. The process fixture separately checks inert direct dispatch.
