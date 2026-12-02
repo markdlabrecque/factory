@@ -112,7 +112,7 @@ This repository's `.factory/factory.toml` selects the `anthropic` family (Claude
 
 1. From this checkout, run `factory install`. It needs network access for the private runtime's `npm ci`. It also enables and starts the `factory-board.service` user unit, serving the Board on http://127.0.0.1:4444; `factory uninstall` stops and removes it.
 2. Register the checkout with `factory project add .`, then run `factory doctor --project <name>`.
-3. Build the gate image once. Factory never builds or pulls it on the batch path: `docker build -t sandcastle-factory --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) .factory`.
+3. Build the Node 26 gate image once from `.factory/Dockerfile` (the official Bookworm base is digest-pinned). Factory never builds or pulls it on the batch path: `docker build -t sandcastle-factory --build-arg AGENT_UID=$(id -u) --build-arg AGENT_GID=$(id -g) .factory`.
 4. Make sure host Pi lists the subscription models: `pi --offline --no-extensions -e ~/.pi/agent/extensions/pi-claude-subscription/index.ts --list-models pi-claude-subscription`.
 5. Store the Claude token in a private file (`chmod 600`) and pass it only to the submit command, for example `CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.factory-claude-token)" factory batch submit …`. Do not export it in your shell profile or put it in `factory.toml`. Use the same pattern for `factory batch resume`.
 6. Write a tiny docs-only ticket whose description contains `**Model tier:** small`. A missing tier defaults to Mid (Sonnet); an invalid or conflicting tier holds before dispatch.
