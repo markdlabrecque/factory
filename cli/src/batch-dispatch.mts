@@ -50,9 +50,9 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
   const row=(iid:number)=>rows().find(r=>r.iid===String(iid));
   const prerequisites=new Map<number,number[]>();
   const report=(iid:number,status:string,reason:string,reasonCode?:Reason,diagnostics?:StopDiagnostics)=>{
-    diagnostics=stopDiagnostics(diagnostics)??stopDiagnostics(row(iid)?.stopDiagnostics);
+    const prior=row(iid);
+    diagnostics=stopDiagnostics(diagnostics)??(prior?.batchMember?.id===id?stopDiagnostics(prior.stopDiagnostics):undefined);
     if(status==='held') {
-      const prior=row(iid);
       if(prior?.batchMember?.id===id && prior.stage==='stopped') {
         status='stopped';reason=prior.note??'Existing stopped batch run';
       }

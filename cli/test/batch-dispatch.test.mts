@@ -196,7 +196,30 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
     assert.doesNotMatch(JSON.stringify([stopped,otherSelection(),event,log]),/arbitrary secret|untrusted/);
   }
   await runOther(obs);assert.equal(otherSelection().reasonCode,expectedCode);
-  if(kind==='github')assert.deepEqual(otherSelection().stopDiagnostics,diagnostic);
+  if(kind==='github') {
+    assert.deepEqual(otherSelection().stopDiagnostics,diagnostic);
+    await t.test('diagnostic retention belongs only to the owning batch on member and readiness holds',async()=>{
+      const later=submitBatch(p,'project',['31']);
+      const laterSelection=()=>JSON.parse(readFileSync(join(p.state,'batches',later.id,'selection-31.json'),'utf8'));
+      const laterPass=()=>dispatchBatch(p,'project',later.id,obs,{image:async()=>assert.fail('held member must not launch'),load:async()=>assert.fail('held member must not launch')});
+      await laterPass();
+      assert.equal(laterSelection().status,'held');
+      assert.match(laterSelection().reason,/Existing or unreadable ticket record/);
+      assert.equal(laterSelection().stopDiagnostics,undefined);
+      const evidence=projectLayoutPaths(root).evidence,saved=evidence+'-saved';
+      renameSync(evidence,saved);writeFileSync(evidence,'not a directory');
+      try {
+        await assert.rejects(laterPass,/project:/);
+        assert.equal(laterSelection().status,'held');
+        assert.equal(laterSelection().stopDiagnostics,undefined);
+        await assert.rejects(()=>runOther(obs),/project:/);
+        assert.equal(otherSelection().status,'stopped');
+        assert.equal(otherSelection().reasonCode,expectedCode);
+        assert.deepEqual(otherSelection().stopDiagnostics,diagnostic);
+      } finally {rmSync(evidence);renameSync(saved,evidence);}
+      assert.deepEqual(readRuns(p.state,false).find(r=>r.iid==='31')!.stopDiagnostics,diagnostic);
+    });
+  }
   // The delivery double re-enters its supplied gate without a stage hook, as a moved head does, then lands.
   const delivered=submitBatch(p,'project',['32']);
   await dispatchBatch(p,'project',delivered.id,obs,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),

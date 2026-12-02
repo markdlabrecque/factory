@@ -106,7 +106,7 @@ The admitted host records the member’s latest approved binding and observed ef
 
 ### Batch provider stop diagnostics
 
-A standard batch member can stop **before a proposal or gate attempt exists**. Inspect the host run record and `batches/<batch-id>/selection-<ticket>.json`, which retain `stopDiagnostics` alongside the classified `reasonCode`; the member log (`factory logs <ticket>`) also has a separate `stop-diagnostics` JSON line. The stopped-stage telemetry event carries the same safe fields. Later passes preserve this terminal evidence, not restart the member.
+A standard batch member can stop **before a proposal or gate attempt exists**. Inspect the host run record and `batches/<batch-id>/selection-<ticket>.json`, which retain `stopDiagnostics` alongside the classified `reasonCode`; the member log (`factory logs <ticket>`) also has a separate `stop-diagnostics` JSON line. The stopped-stage telemetry event carries the same safe fields. Later passes of the owning batch preserve this terminal evidence, not restart the member. A different batch held by the existing run does not inherit its counters in its selection record.
 
 New generic-session causes are `initial-input-limit`, `answer-limit`, `tool-call-limit`, `tool-context-limit`, `history-invalid`, `checkout-failed`, `tool-failed`, `local-check-limit`, `role-deadline`, `provider-transport-failed` and `cancelled`. Existing `malformed-reply`, `provider-auth-failed`, `provider-failed`, `no-edits` and fallback `unspecified` remain. These are observed failure categories, not a diagnosis of provider internals. For example, `tool-failed` includes rejected arguments; `checkout-failed` includes unverifiable checkout completion/cleanup, not just a command exit.
 
