@@ -32,8 +32,8 @@ import type { PackageInstaller } from '../runtime-bundle.mts';
 import { assertRuntimeAvailable, recoverRuntimePreparations, reserveRuntimePreparation, runtimeOwned, withRuntimeLock, withRuntimeTransaction, writeRuntimeDescriptor } from '../runtime-ownership.mts';
 export const repository = fileURLToPath(new URL('../../../', import.meta.url));
 export function nodeSupported(version = process.versions.node) {
-  const [major, minor] = version.split('.').map(Number);
-  return major > 22 || (major === 22 && minor >= 18);
+  const [major] = version.split('.').map(Number);
+  return major >= 26;
 }
 export function legacyPaths(p: Paths) {
   const found = [join(p.home, '.config/sandcastle'), join(p.home, '.local/state/sandcastle')].filter(existsSync);
@@ -79,7 +79,7 @@ export function resumeReminder(p: Paths, stopped: boolean): string | null {
   return `The scheduler is off; install never turns it back on.${who} Resume it with: factory schedule on`;
 }
 async function installOwned(p: Paths, service: ServiceBackend, options: { link?: boolean; source?: string; cwd?: string; running?: string; schedule?: ScheduleBackend; cancel?: CancelOptions; installPackages?: PackageInstaller } = {}) {
-  if (!nodeSupported()) throw new Error(`Node 22.18+ required; found ${process.versions.node}`);
+  if (!nodeSupported()) throw new Error(`Node 26.0.0+ required; found ${process.versions.node}`);
   const source = realpathSync(options.source || installSource(p, options.cwd, options.running));
   if (!options.link && source.startsWith(p.app + '/')) throw new Error('Source cannot be inside the installed app');
   console.log(`Installing from ${source}`);

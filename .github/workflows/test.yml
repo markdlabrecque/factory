@@ -1,4 +1,4 @@
-# Run every regular test once per Node version across bounded shards, plus the isolated browser lifecycle gate.
+# Run every regular test on Node 26 across bounded shards, plus the isolated browser lifecycle gate.
 name: Tests
 
 on:
@@ -9,15 +9,11 @@ on:
 jobs:
   browser-lifecycle:
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [24, 26]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 26
       - name: Isolate browser probe lifecycle
         run: timeout --signal=KILL 30s node --test --test-reporter=tap --test-timeout=15000 orchestrator/browser-provisioning.test.mts
 
@@ -27,13 +23,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [24, 26]
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 26
       - name: Run complete suite shard
         timeout-minutes: 22
         run: bash scripts/test-shard.sh ${{ matrix.shard }} 4

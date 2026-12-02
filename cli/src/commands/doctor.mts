@@ -53,7 +53,7 @@ export async function doctor(p: Paths, schedule?: Pick<ScheduleBackend, 'status'
   const available = (name: string) => (process.env.PATH || '').split(':').some(dir => {
     try { run('test', ['-x', join(dir, name)]); return true; } catch { return false; }
   });
-  check(`Node ${process.versions.node}`, nodeSupported(), 'Install Node 22.18 or newer');
+  check(`Node ${process.versions.node}`, nodeSupported(), 'Install Node 26.0.0 or newer');
   for (const names of [['docker'], ['git'], ['glab', 'gh'], ['claude', 'pi']]) check(names.join(' or '), names.some(available), `Install ${names.join(' or ')} and add it to PATH`);
   try {
     if (process.platform === 'linux') run('systemctl', ['--user', 'show-environment']);
