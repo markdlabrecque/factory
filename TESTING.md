@@ -196,8 +196,9 @@ The [acceptance matrix and operator-held runbook](docs/supervisor-acceptance.md)
 Current candidate counts/checks/review/merge are recorded separately in its PR/epic
 ledger after execution; historical counts never satisfy current gates. No tests,
 fixtures or shard configuration are added by this documentation-only acceptance step.
-Use Node **24.20.0**, existing checked-in offline provider archives and GNU timeout;
-no package install, real provider, auth discovery, service or Docker is required:
+Use the current prerequisites in [Run the tests](#run-the-tests) and existing
+checked-in offline provider archives; no package install, real provider, auth discovery,
+service or Docker is required:
 
 ```sh
 FACTORY_270_EVIDENCE=/tmp/factory-271-evidence node --test --test-concurrency=4 --test-timeout=120000 cli/test/supervisor-*.test.mts orchestrator/supervisor*.test.mts board/supervisor.test.mts

@@ -700,7 +700,7 @@ Decided: one `factory-tick.timer` that walks the project list, instead of one ti
 
 ## Language
 
-Implemented in Node and TypeScript, with shell bootstraps where needed. The repo requires Node 26.0.0 or newer and CI runs on Node 26 only. Node runs `.mts` files directly through built-in type stripping, so there is no application compilation step. The selected workflow uses its private locked runtime dependencies; installation prepares those separately. See [execution context](execution-context.md) and [testing](../TESTING.md).
+Implemented in Node and TypeScript, with shell bootstraps where needed. The repo requires Node 26.0.0 or newer. Node runs `.mts` files directly through built-in type stripping, so there is no application compilation step. The selected workflow uses its private locked runtime dependencies; installation prepares those separately. See [execution context](execution-context.md) and [testing](../TESTING.md).
 
 ## Manifest
 
