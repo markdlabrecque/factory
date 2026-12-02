@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, fork, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { readFileSync, readdirSync, writeFileSync, rmSync, mkdirSync, mkdtempSync, cpSync, chmodSync, symlinkSync, linkSync } from 'node:fs';
+import { readFileSync, readdirSync, writeFileSync, rmSync, mkdirSync, mkdtempSync, cpSync, chmodSync, symlinkSync, linkSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -86,6 +86,10 @@ test('one durable winner survives owner death and every pre-execution store boun
       ['corrupt raw',state=>writeFileSync(join(state,'org_project--1.json'),'{corrupt')],
       ['unknown shared row',state=>writeFileSync(join(state,'foreign--2.json'),'{}',{mode:0o600})],
       ['corrupt admission',state=>writeFileSync(join(state,'admission/state.json'),'{corrupt')],
+      ['absent admission',state=>rmSync(join(state,'admission/state.json'))],
+      ['missing generation',state=>withAdmission(state,tx=>{delete tx.state.generations['org/project'];tx.commit()})],
+      ['zero generation',state=>withAdmission(state,tx=>{tx.state.generations['org/project']=0;tx.commit()})],
+      ['unsafe admission link',state=>{const file=join(state,'admission/state.json');rmSync(file);symlinkSync(join(backup,'admission/state.json'),file);}],
       ['unknown batch schema',state=>{const file=join(state,'batches',first.id,'batch.json'),b=JSON.parse(readFileSync(file,'utf8'));b.version=99;writeFileSync(file,JSON.stringify(b));}],
       ['unsafe symlink',state=>{const file=join(state,'org_project--1.json');rmSync(file);symlinkSync(join(backup,'org_project--1.json'),file);}],
       ['unsafe hardlink',state=>linkSync(join(state,'org_project--1.json'),join(state,'alias'))],
@@ -105,10 +109,10 @@ test('one durable winner survives owner death and every pre-execution store boun
     const refs=git(server,'for-each-ref','--format=%(refname)','refs/heads/factory/batch');
     for(const [name,mutate] of cases)await t.test(name,async()=>{
       const state=join(p.home,'negative-'+name.replaceAll(' ','-'));cpSync(backup,state,{recursive:true});mutate(state);
-      const beforeState=readFileSync(join(state,'admission/state.json')), beforeRun=readFileSync(join(state,'org_project--1.json'));
+      const ledger=join(state,'admission/state.json'), beforeState=existsSync(ledger)?readFileSync(ledger):undefined, beforeRun=readFileSync(join(state,'org_project--1.json'));
       const execute=await driver(t,root,{...env,SANDCASTLE_STATE_DIR:state,UNBLOCK:'1'}), rejected=await execute({...message,p:{...p,state},action:'request'});
       assert.equal(rejected.ok,false,JSON.stringify(rejected));assert.deepEqual(readFileSync(join(state,'org_project--1.json')),beforeRun);
-      assert.deepEqual(readFileSync(join(state,'admission/state.json')),beforeState);assert.equal(git(server,'for-each-ref','--format=%(refname)','refs/heads/factory/batch'),refs);
+      assert.deepEqual(existsSync(ledger)?readFileSync(ledger):undefined,beforeState);assert.equal(git(server,'for-each-ref','--format=%(refname)','refs/heads/factory/batch'),refs);
       assert.deepEqual(agents.entries(),before);
     });
     await t.test('active and unknown checkout cleanup refuse before shared reservation or a remote ref',async()=>{
@@ -134,6 +138,14 @@ test('one durable winner survives owner death and every pre-execution store boun
     assert.equal(raced.filter(r=>r.ok===false && /reserved by batch/.test(r.error)).length,1,JSON.stringify(raced));
     const reserved=readAdmission(p.state).claims['org_project--1'];assert.equal(reserved.kind,'rerun');
     const id=reserved.rerun!.batch;
+    await t.test('named resume never recreates a lost shared ledger or resets its prior generation',async()=>{
+      const file=join(p.state,'admission/state.json'), bytes=readFileSync(file);rmSync(file);
+      try {
+        const execute=await driver(t,root,{...env,UNBLOCK:'1'}), refused=await execute({...message,action:'resume',batch:id});
+        assert.equal(refused.result.status,'held');assert.match(refused.result.error,/retained admission ledger/);assert.equal(existsSync(file),false);
+        assert.deepEqual(agents.entries(),before);assert.equal(git(server,'for-each-ref','--format=%(refname)','refs/heads/factory/batch'),refs);
+      } finally {writeFileSync(file,bytes,{mode:0o600});}
+    });
     const unadmitted=await driver(t,root,{...env,UNBLOCK:'1'}), denied=await unadmitted({...message,action:'resume',batch:orphanId});
     assert.equal(denied.result.status,'held');assert.match(denied.result.error,/reserved by batch/);
     assert.equal(readAdmission(p.state).generations['org/project'],generation);

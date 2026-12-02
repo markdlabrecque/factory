@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { admissionConflict, claimLive, durableDirectory, keyFor, newToken, ownerOf, ownerState, processStart, readAdmission, readBaselineReservations, supervisorExclusion, withAdmission, writeDurable, type RerunBinding } from '../../board/admission.mts';
+import { admissionFile, admissionConflict, migrateAdmission, claimLive, durableDirectory, keyFor, newToken, ownerOf, ownerState, processStart, readBaselineReservations, supervisorExclusion, withAdmission, writeDurable, type RerunBinding } from '../../board/admission.mts';
 import { readRuns, type RunState } from '../../board/board.mts';
 import { stopDiagnostics, observeEvent, eventIdFor } from '../../board/execution-events.mts';
 import { batchMemberHasGateState } from '../../orchestrator/batch-review.mts';
@@ -64,6 +64,14 @@ function projectionMatches(raw:string,initial:RunState):boolean {
   const current=JSON.parse(raw);
   return Number.isSafeInteger(current.pid) && current.pid>0 && raw===JSON.stringify({...initial,pid:current.pid},null,2);
 }
+/** Missing admission is not an empty first run when an original normal execution already exists. */
+function retainedLedger(p:Paths,project:string) {
+  let state:ReturnType<typeof migrateAdmission>;
+  try {state=migrateAdmission(JSON.parse(privateFile(admissionFile(p.state))));}
+  catch(e){throw Error(`Preserving rerun needs its retained admission ledger; preserve/reconcile it, never recreate or reset budgets: ${(e as Error).message}`);}
+  if(!Number.isSafeInteger(state.generations[project]) || state.generations[project]<1)throw Error('Predecessor normal admission generation missing or unknown; cannot reset budgets');
+  return state;
+}
 /** Reservation survives owner death. A second request never acquires publication authority. */
 export function reserveRerun(p:Paths,project:string,b:BatchIdentity):'reserved'|'admitted' {
   const r=b.rerun;
@@ -80,6 +88,7 @@ export function reserveRerun(p:Paths,project:string,b:BatchIdentity):'reserved'|
   const cleanup=spawnSync('docker',['container','ls','-aq','--no-trunc','--filter','label=factory.batch.checkout'],{cwd:'/',env:{PATH:process.env.PATH},encoding:'utf8',timeout:10000,maxBuffer:128*1024});
   if(cleanup.error || cleanup.signal || cleanup.status!==0 || cleanup.stdout.trim())throw Error('Batch checkout cleanup active or unknown; preserving rerun held');
   return withAdmission(p.state,tx=>{
+    retainedLedger(p,old.tracker.project);
     const key=keyFor(String(iid),old.tracker.project), own=tx.state.claims[key];
     if(currentInit)validateInitial(currentInit,b,old.tracker.project);
     const current=JSON.parse(privateFile(old.file));
@@ -152,7 +161,7 @@ export function requestRerun(p:Paths,project:string,iid:string,old:string,execut
   const owner=batchMemberLocation(p,project,old,Number(iid)), current=JSON.parse(privateFile(join(p.state,keyFor(iid,owner.config.TRACKER.project)+'.json')));
   if(current.project===owner.config.TRACKER.project && current.iid===iid && current.executionId!==execution && uuid.test(current.executionId??'') && uuid.test(current.batchMember?.id??''))throw Error(`Predecessor superseded by batch ${current.batchMember.id}, execution ${current.executionId}; never resubmit the old selector`);
   const prior=predecessor(p,project,old,Number(iid),execution);
-  const held=readAdmission(p.state).claims[keyFor(iid,prior.tracker.project)];
+  const held=retainedLedger(p,prior.tracker.project).claims[keyFor(iid,prior.tracker.project)];
   if(held?.kind==='rerun')throw Error(`Predecessor reserved by batch ${held.rerun?.batch}; resume that batch explicitly`);
   if(held && claimLive(held))throw Error('Predecessor has active or unknown ownership');
   const r:RerunBinding={batch:randomUUID(),predecessor:old,execution,digest:rawDigest(prior.raw),root:prior.root};

@@ -107,7 +107,8 @@ node --test cli/test/batch-rerun.test.mts cli/test/logs.test.mts cli/test/retry.
 
 Cheap policy units own the pre-proposal exclusions and schema/budget/claim fences;
 private filesystem/SQLite checks own raw ownership, ready deltas, consumed attempts,
-foreign/corrupt/absent journals, unknown schema/ledger/row envelopes, publication,
+foreign/corrupt/absent journals, missing/zero admission generations, a lost or unsafe
+shared ledger (including after reservation), unknown schema/row envelopes, publication,
 conflicting snapshots, active/unknown ownership, capacity and engine-cleanup holds.
 A frozen actual v2 reader/writer refuses v3 without overwriting its durable fence.
 An IPC-gated process boundary races explicit requests, kills the winner after durable
