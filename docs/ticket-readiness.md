@@ -18,11 +18,12 @@ A known-dead run PID with no live claim does not consume a batch execution slot.
 
 ### Explicit preserving rerun admission
 
-Only `factory batch submit <project> <ticket> --rerun-from <old-batch> --execution <old-execution>` may request a fresh same-ticket successor. Both selectors and one ticket are required. Ordinary submit/resume/tick never erase or restart stopped work. Eligibility is the exact stopped standard pre-proposal execution with a terminal no-effects handoff: no attempt, ready delta, candidate, delivery, branch/custody/recovery state, active/unknown claim or unknown cleanup. Missing/unsafe gate journals and any retained batch checkout (even an unrelated one, because historical names lack execution custody) conservatively hold. See the [operator contract and schema upgrade](factory-cli.md#preserving-a-stopped-execution).
-
-Before a successor ref is created, a durable admission-v3 `rerun` claim reserves the ticket, root/colliding tracker namespace and capacity without generation or recovery charge. It is not a managed-entry lease and survives process death; generic claim transfer/release and stale stage/removal/reconciliation routes cannot consume it. The predecessor raw snapshot/provenance is immutable and remains independent of the current-ticket projection. Only explicitly named successor **batch resume** can finish a pre-execution transition. Normal admission conversion advances the usual generation once and supplies the only worker-launch authority. After normal admission, interruption is held/stopped, not silently relaunched. Original terminal routes read their historical handoff even after the current row changes; they never rewrite old evidence from that row.
-
-The successor uses the current configured remote source and fresh current policy/input/readiness checks. It inherits no verdict, diagnostics, branch, model or proof and bypasses no gate, independent review, delivery or durable rejection/recovery budget. This requires a coordinated complete writer/runtime upgrade with older writers stopped; it is not a mixed-version migration or live rollout claim.
+The [preserving-rerun operator contract](factory-cli.md#preserving-a-stopped-execution)
+owns the explicit selectors, narrow eligibility, historical evidence and interruption
+rules. A successor still undergoes the current policy, input and readiness checks above;
+preserved predecessor evidence is not readiness or launch authority. See also the
+[shared admission compatibility contract](factory-cli.md#shared-admission-compatibility-and-supervisor-exclusion)
+for the coordinated writer upgrade.
 
 ## Acceptance contract foundation
 

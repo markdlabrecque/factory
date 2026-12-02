@@ -13,11 +13,10 @@ import { dirname, join, resolve } from "node:path";
 
 // The admission record (slice four, #75): the one durable source of run claims, shared by every project in a run-state
 // folder. `<stateDir>/admission/state.json` (folder 0700, file 0600, version 3; validated v1/v2 migrate on the next commit) holds:
-// - `claims`, by run key (`<project>--<iid>`): a token, the project and ticket, the kind (`normal` for a dispatched
-//   launch, `recovery` for a repair attempt), the owning process (pid plus its start identity, so a reused pid is not
-//   mistaken for the owner) and, for recovery, the attempt's UUID. A normal claim lives while its owner does. A recovery
-//   claim is never released by its owner dying: only the recovery launcher's settle step releases it, after the
-//   attempt's exact container is confirmed gone (cli/src/recovery-run.mts).
+// - `claims`, by run key (`<project>--<iid>`): exact token and process-start ownership. Normal/delivery claims
+//   follow owner liveness; recovery and rerun claims survive owner death. Recovery settlement requires confirmed
+//   exact-container cleanup (cli/src/recovery-run.mts); rerun conversion requires the host's predecessor CAS and
+//   durable preservation/projection protocol (cli/src/batch-rerun.mts). Generic release cannot consume a rerun fence.
 // - `generations`: per project, a counter that every normal admission increments. The jam confirmation (#61, cli/src/jam-detect.mts) compares it across
 //   passes, so a normal launch breaks a pending jam confirmation (cli/src/recovery-state.mts).
 // - `recovery`: per project, the number of recovery attempts admitted and the admitted attempts whose charge has not yet

@@ -1,6 +1,6 @@
-// `factory logs [ticket] [-f]`: print a run's log file (`.factory/logs/run-<n>.log`, written by dispatch.mts or batch dispatch) for
-// the project picked by runs.mts. Without a ticket, the project's most recently written run log. `-f` keeps printing
-// what is appended (and starts over if the file is truncated) until interrupted. Read-only; reads no journalctl.
+// Read current or --batch-selected historical execution logs for the project picked by runs.mts.
+// Without a ticket, select the newest scoped or legacy run log. Follow stays attached to the selected file,
+// even when the current projection changes; truncation restarts reading. Read-only; reads no journalctl.
 // `--recovery` (#62) shows repair logs instead: `.factory/logs/recover-<n>.log`, appended by every recovery attempt on
 // the ticket (recovery-run.mts), or the project's most recently written one without a ticket.
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync } from 'node:fs';
@@ -17,7 +17,7 @@ export type LogsOptions = {
 
 const toStdout = (chunk: Buffer) => new Promise<void>(done => process.stdout.write(chunk, () => done()));
 
-/** The newest `<prefix>-<n>.log` by modification time, or undefined when the project has none. */
+/** The newest legacy or execution-scoped log by modification time, or undefined when none exists. */
 function latestLog(dir: string, prefix: string): string | undefined {
   if (!existsSync(dir)) return undefined;
   return readdirSync(dir).filter(f => new RegExp(`^${prefix}-\\d+${prefix==='run'?'(?:-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})?':''}\\.log$`).test(f)).map(f => join(dir, f))

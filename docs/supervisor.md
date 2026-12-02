@@ -378,14 +378,10 @@ mandatory tests/review; source merge is not installation or live pilot approval.
 
 ## Shared admission exclusion
 
-`board/admission.mts` writes **version 2** with mandatory `supervisorHolds` and
-`entries` collections. A fully validated version-1 store migrates explicitly on
-its next successful commit; reads alone do not write. Claims, project generations,
-recovery admitted counts, pending attempts and consumed-candidate mappings retain
-their meaning. Invalid JSON, unknown versions, missing collections and exclusion
-fields smuggled into version 1 fail closed without overwriting the file. The actual
-previous v1 reader rejects v2. Writers refuse downgrade; rollback requires compatible
-readers/writers, not dropping exclusion fields or changing the version number.
+The [shared admission compatibility contract](factory-cli.md#shared-admission-compatibility-and-supervisor-exclusion)
+owns the current schema, migration and coordinated writer-upgrade requirements.
+Supervisor exclusion uses its mandatory `supervisorHolds` and `entries` collections;
+a saved hold never grants execution authority.
 
 The inventoried `cli/src/supervisor-admission.mts` supplies source-only claim/check/
 release primitives. A claim resolves the canonical checkout root and binds the
@@ -401,8 +397,9 @@ recovery settlement retain their existing semantics.
 
 The initial claim requires conservative **shared run-state quiescence**, because
 legacy claims and raw run records cannot establish exact canonical-root ownership:
-no live/unknown normal/delivery claims, recovery claims or pending charges, managed
-entries, retained owned-baseline reservations or any raw run record without definitive ownership and whole-payload cleanup.
+no live/unknown normal/delivery claims, recovery or preserving-rerun claims, pending
+charges, managed entries, retained owned-baseline reservations or any raw run record
+without definitive ownership and whole-payload cleanup.
 Owned baselines use the mandatory `admission/baselines.json` sidecar under the same
 lock, not invented implementation/recovery claims. They also refuse conflicting
 supervisor holds and consume shared run capacity until exact-owned cleanup.
