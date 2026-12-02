@@ -1,4 +1,4 @@
-// Read-only batch preflight: report each batch prerequisite as PASS/FAIL/WARN/SKIP with a fix hint.
+// Read-only batch preflight: report each batch prerequisite as PASS/FAIL/WARN with a fix hint.
 // Never writes state, builds or pulls images, starts containers, calls providers or writes to trackers.
 // Image inspection uses `docker image inspect`; the browser probe is only reported from its existing success cache.
 // Credentials are checked for presence and prefix only; their values never appear in results.
@@ -15,7 +15,7 @@ import { batchRegistration } from './project-registry.mts';
 import { runStateDir, ticketId } from './runs.mts';
 import type { Paths } from './paths.mts';
 
-export type CheckStatus = 'PASS' | 'FAIL' | 'WARN' | 'SKIP';
+export type CheckStatus = 'PASS' | 'FAIL' | 'WARN';
 export type Check = { id: string; status: CheckStatus; detail: string; fix?: string };
 export type CheckDeps = { env?: NodeJS.ProcessEnv; docker?: DockerCommand; uid?: number; gid?: number; source?: (config: EffectiveConfig) => TicketContextSource };
 
@@ -26,6 +26,9 @@ export async function batchCheck(p: Paths, project: string, ticket?: string, d: 
     const installed = !!readManifest(p) && existsSync(p.runtimeDescriptor);
     add('install', installed ? 'PASS' : 'FAIL', installed ? 'Factory runtime manifest present' : 'Factory is not installed', installed ? undefined : 'Run factory install from a Factory checkout');
   } catch (e) { add('install', 'FAIL', `Install manifest unreadable: ${(e as Error).message}`, 'Run factory install to repair the installation'); }
+  const dir = runStateDir(p);
+  if (dir === p.state) add('run-state', 'PASS', `Run state in ${p.state}`);
+  else add('run-state', 'FAIL', `SANDCASTLE_STATE_DIR points to ${dir}; batch requires the registered run-state directory ${p.state}`, 'Unset SANDCASTLE_STATE_DIR for factory batch commands');
   let config: EffectiveConfig | undefined;
   try {
     const root = batchRegistration(p, project).root;
@@ -33,16 +36,15 @@ export async function batchCheck(p: Paths, project: string, ticket?: string, d: 
     config = loadTomlConfig(requireProjectLayout(root).assets);
     if (config.workflow.mode !== 'factory') throw Error('batch does not run complete workflow overrides');
     add('project', 'PASS', `${project} registered at ${root}; configuration readable`);
-  } catch (e) { add('project', 'FAIL', `Project ${project}: ${(e as Error).message}`, 'Run factory project add <checkout> and fix .factory/factory.toml'); }
-  const skip = (id: string) => add(id, 'SKIP', 'Needs a readable project configuration');
-  if (!config) { for (const id of ['batch-tests', 'image', 'credential', ...(ticket ? ['ticket'] : [])]) skip(id); return result(checks); }
+  } catch (e) { add('project', 'FAIL', `Project ${project}: ${(e as Error).message}; not checked: batch tests, image, credential${ticket ? ', ticket' : ''}`, 'Run factory project add <checkout> and fix .factory/factory.toml'); }
+  if (!config) return result(checks);
   const tests = config.config.batchTests;
   add('batch-tests', tests ? 'PASS' : 'FAIL', tests ? `ci.batch_test_argv: ${tests.argv.join(' ')}` : 'ci.batch_test_argv and ci.batch_test_paths are not configured',
     tests ? undefined : 'Add ci.batch_test_argv and ci.batch_test_paths to .factory/factory.toml');
   const uid = d.uid ?? process.getuid?.() ?? 1000, gid = d.gid ?? process.getgid?.() ?? 1000, image = config.config.image;
   const identity = await inspectImageIdentity({ image, uid, gid, docker: d.docker });
   if (!identity.ok) add('image', 'FAIL', `Image ${image}: ${identity.reason}`, `Build it locally: docker build -t ${image} --build-arg AGENT_UID=${uid} --build-arg AGENT_GID=${gid} .factory`);
-  else if (cachedCapability(runStateDir(p), { imageId: identity.imageId, uid, gid, probeHash: PROBE_HASH })) add('image', 'PASS', `Image ${image} present; browser capability probe passed earlier`);
+  else if (cachedCapability(p.state, { imageId: identity.imageId, uid, gid, probeHash: PROBE_HASH })) add('image', 'PASS', `Image ${image} present; browser capability probe passed earlier`);
   else add('image', 'WARN', `Image ${image} present for ${uid}:${gid}; browser capability probe skipped (no cached result)`, 'batch submit runs the bounded probe once before the first member');
   const family = config.AGENT.family;
   if (family === 'anthropic') {

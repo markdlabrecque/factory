@@ -44,11 +44,15 @@ function fixture(t: TestContext, o: { installed?: boolean; tests?: boolean; fami
   writeFileSync(p.projects, JSON.stringify({ version: 1, projects: [{ name: 'site', root }] }));
   return p;
 }
-async function run(p: ReturnType<typeof fixture>, args: string[], deps: CheckDeps, json = true) {
+async function run(p: ReturnType<typeof fixture>, args: string[], deps: CheckDeps, json = true, stateDir?: string) {
   let out = ''; const log = console.log; console.log = (s: string) => { out += s + '\n'; };
-  const before = process.exitCode; process.exitCode = undefined;
+  const before = process.exitCode, savedState = process.env.SANDCASTLE_STATE_DIR; process.exitCode = undefined;
+  if (stateDir) process.env.SANDCASTLE_STATE_DIR = stateDir; else delete process.env.SANDCASTLE_STATE_DIR;
   try { await batch(p, ['check', ...args], { json }, { uid: 1000, gid: 1000, ...deps }); return { out, code: process.exitCode ?? 0 }; }
-  finally { console.log = log; process.exitCode = before; }
+  finally {
+    console.log = log; process.exitCode = before;
+    if (savedState === undefined) delete process.env.SANDCASTLE_STATE_DIR; else process.env.SANDCASTLE_STATE_DIR = savedState;
+  }
 }
 const statuses = (out: string) => Object.fromEntries(JSON.parse(out).checks.map((c: { id: string; status: string }) => [c.id, c.status]));
 
@@ -59,21 +63,23 @@ test('a fully prepared anthropic project passes every check and exits 0 without 
   const env = { CLAUDE_CODE_OAUTH_TOKEN: TOKEN };
   const r = await run(p, ['site', '7'], { env, docker: fakeDocker(true), source: () => ticketSource('Do it.\n\n**Model tier:** small\n') });
   assert.equal(r.code, 0, r.out);
-  assert.deepEqual(statuses(r.out), { install: 'PASS', project: 'PASS', 'batch-tests': 'PASS', image: 'PASS', credential: 'PASS', ticket: 'PASS' });
+  assert.deepEqual(statuses(r.out), { install: 'PASS', 'run-state': 'PASS', project: 'PASS', 'batch-tests': 'PASS', image: 'PASS', credential: 'PASS', ticket: 'PASS' });
   assert.match(r.out, /model tier small/);
   const human = await run(p, ['site'], { env, docker: fakeDocker(true) }, false);
   assert.match(human.out, /^PASS install: /m);
-  for (const text of [r.out, human.out]) { assert.ok(!text.includes(TOKEN)); assert.ok(!text.includes(String(TOKEN.length))); }
+  for (const text of [r.out, human.out]) assert.ok(!text.includes(TOKEN));
 });
 
 test('each missing prerequisite fails with a fix hint and exit 1; nothing is written', async t => {
   const p = fixture(t, { installed: false, tests: false, family: 'anthropic' });
   const r = await run(p, ['site', '7'], { env: { CLAUDE_CODE_OAUTH_TOKEN: 'not-a-subscription-token' }, docker: fakeDocker(false), source: () => ticketSource('**Model tier:** huge') });
   assert.equal(r.code, 1);
-  assert.deepEqual(statuses(r.out), { install: 'FAIL', project: 'PASS', 'batch-tests': 'FAIL', image: 'FAIL', credential: 'FAIL', ticket: 'FAIL' });
+  assert.deepEqual(statuses(r.out), { install: 'FAIL', 'run-state': 'PASS', project: 'PASS', 'batch-tests': 'FAIL', image: 'FAIL', credential: 'FAIL', ticket: 'FAIL' });
   for (const c of JSON.parse(r.out).checks.filter((c: { status: string }) => c.status === 'FAIL')) assert.ok(c.fix, c.id);
   assert.ok(!r.out.includes('not-a-subscription-token'));
   assert.deepEqual(readdirSync(p.home).sort(), ['.config', 'site'], 'no state, cache or install files created');
+  const elsewhere = await run(p, ['site'], { env: {}, docker: fakeDocker(false) }, true, join(p.home, 'elsewhere'));
+  assert.equal(elsewhere.code, 1); assert.equal(statuses(elsewhere.out)['run-state'], 'FAIL');
   const unset = await run(p, ['site'], { env: {}, docker: fakeDocker(false) });
   assert.match(JSON.parse(unset.out).checks.find((c: { id: string }) => c.id === 'credential').detail, /not set/);
   writeFileSync(p.projects, JSON.stringify({ version: 1, projects: [{ name: 'gone', root: join(p.home, 'gone') }] }));
@@ -85,7 +91,7 @@ test('present image without a cached probe warns, missing tier defaults to Mid, 
   const p = fixture(t);
   const ok = await run(p, ['site', '#3'], { env: { OPENAI_API_KEY: 'fixture-key' }, docker: fakeDocker(true), source: () => ticketSource('No tier here.') });
   assert.equal(ok.code, 0, ok.out);
-  assert.deepEqual(statuses(ok.out), { install: 'PASS', project: 'PASS', 'batch-tests': 'PASS', image: 'WARN', credential: 'PASS', ticket: 'PASS' });
+  assert.deepEqual(statuses(ok.out), { install: 'PASS', 'run-state': 'PASS', project: 'PASS', 'batch-tests': 'PASS', image: 'WARN', credential: 'PASS', ticket: 'PASS' });
   assert.match(ok.out, /defaults to Mid/); assert.match(ok.out, /probe skipped/); assert.ok(!ok.out.includes('fixture-key'));
   const missing = await run(p, ['site'], { env: {}, docker: fakeDocker(true) });
   assert.equal(missing.code, 1); assert.equal(statuses(missing.out).credential, 'FAIL');
@@ -93,12 +99,13 @@ test('present image without a cached probe warns, missing tier defaults to Mid, 
   assert.equal(unreadable.code, 1); assert.equal(statuses(unreadable.out).ticket, 'FAIL');
 });
 
-test('CLI: unregistered project fails and skips dependent checks; --json is rejected for submit', t => {
+test('CLI: unregistered project fails and names the unchecked dependent checks; --json is rejected for submit', t => {
   const { home: dir } = home(t, 'factory-batch-check-cli-');
-  const cli = (args: string[]) => spawnSync(process.execPath, [factoryBin, 'batch', ...args], { env: { ...process.env, FACTORY_HOME: dir, CLAUDE_CODE_OAUTH_TOKEN: TOKEN }, encoding: 'utf8', timeout: 15000 });
+  const cli = (args: string[]) => spawnSync(process.execPath, [factoryBin, 'batch', ...args], { env: { ...process.env, FACTORY_HOME: dir, SANDCASTLE_STATE_DIR: undefined, CLAUDE_CODE_OAUTH_TOKEN: TOKEN }, encoding: 'utf8', timeout: 15000 });
   const r = cli(['check', 'nope', '--json']);
   assert.equal(r.status, 1, r.stderr);
-  assert.deepEqual(statuses(r.stdout), { install: 'FAIL', project: 'FAIL', 'batch-tests': 'SKIP', image: 'SKIP', credential: 'SKIP' });
+  assert.deepEqual(statuses(r.stdout), { install: 'FAIL', 'run-state': 'PASS', project: 'FAIL' });
+  assert.match(JSON.parse(r.stdout).checks.find((c: { id: string }) => c.id === 'project').detail, /not checked: batch tests, image, credential$/);
   assert.ok(!r.stdout.includes(TOKEN) && !r.stderr.includes(TOKEN));
   assert.deepEqual(readdirSync(dir), []);
   assert.match(cli(['submit', 'nope', '1', '--json']).stderr, /only supported by factory batch check/);

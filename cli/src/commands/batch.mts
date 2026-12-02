@@ -1,5 +1,5 @@
 // Submit explicit membership or resume its foreground journey; stdout is the operator status, stderr is progress.
-// `batch check` is a read-only preflight: PASS/FAIL/WARN/SKIP lines (or --json) and exit 1 when any check fails.
+// `batch check` is a read-only preflight: PASS/FAIL/WARN lines (or --json) and exit 1 when any check fails.
 import { submitBatch } from '../batch.mts';
 import { continueBatch } from '../batch-journey.mts';
 import { batchCheck, checkLines, type CheckDeps } from '../batch-check.mts';
