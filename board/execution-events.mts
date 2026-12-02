@@ -5,7 +5,24 @@ import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, read
 import { join } from 'node:path';
 import { afterAdmission, observationFailure, ownerOf, ownerState, writeDurable } from './admission.mts';
 
-export const REASONS = ['dependency-unsatisfied', 'dependency-unknown', 'conflict', 'capacity', 'analysis-stale', 'environment-unready', 'verification-fail', 'verification-inconclusive', 'publication-failed', 'ci-pending', 'ci-failed', 'requirements-changed', 'ownership-unknown', 'operator-pause', 'budget-exhausted', 'process-exited', 'malformed-reply', 'provider-auth-failed', 'provider-failed', 'no-edits', 'merged', 'unspecified'] as const;
+// Shared optional provider-stop schema for durable batch records and observational events.
+// Only fixed enums and bounded finite scalar counters cross this boundary; no provider/tool content.
+export const PROVIDER_STOP_CODES = ['initial-input-limit','answer-limit','tool-call-limit','tool-context-limit','history-invalid','checkout-failed','tool-failed','local-check-limit','role-deadline','provider-transport-failed','cancelled'] as const;
+export const STOP_PHASES = ['initial','provider','history','protocol','tool','context','checkout'] as const;
+export type StopPhase = typeof STOP_PHASES[number];
+export type StopDiagnostics = {phase:StopPhase;providerTurns:number;toolRequests:number;toolServices:number;initialBytes:number;answerBytes:number;contextBytes:number;elapsedMs:number;remainingMs:number};
+const COUNTERS = ['providerTurns','toolRequests','toolServices','initialBytes','answerBytes','contextBytes','elapsedMs','remainingMs'] as const;
+/** Project a possibly foreign workflow payload, dropping unknown fields and refusing invalid counters/enums. */
+export function stopDiagnostics(value:unknown):StopDiagnostics|undefined {
+  if(!value || typeof value!=='object' || Array.isArray(value))return;
+  const v=value as Record<string,unknown>;
+  if(!STOP_PHASES.includes(v.phase as StopPhase) || COUNTERS.some(k=>!Number.isSafeInteger(v[k]) || (v[k] as number)<0 || (v[k] as number)>0x7fffffff))return;
+  return Object.fromEntries(['phase',...COUNTERS].map(k=>[k,v[k]])) as StopDiagnostics;
+}
+/** Saturation is diagnostic only: it never changes a session's actual budget accounting. */
+export const boundedStopCounter=(n:number)=>Number.isFinite(n)?Math.min(0x7fffffff,Math.max(0,Math.floor(n))):0x7fffffff;
+
+export const REASONS = ['dependency-unsatisfied', 'dependency-unknown', 'conflict', 'capacity', 'analysis-stale', 'environment-unready', 'verification-fail', 'verification-inconclusive', 'publication-failed', 'ci-pending', 'ci-failed', 'requirements-changed', 'ownership-unknown', 'operator-pause', 'budget-exhausted', 'process-exited', 'malformed-reply', 'provider-auth-failed', 'provider-failed', 'no-edits', ...PROVIDER_STOP_CODES, 'merged', 'unspecified'] as const;
 export type Reason = typeof REASONS[number];
 export const KINDS = ['execution-admitted', 'stage-changed', 'parked-reason-changed', 'recovery-admitted', 'recovery-phase-changed', 'recovery-settled', 'action-requested', 'action-result', 'supervisor-observed'] as const;
 export type Kind = typeof KINDS[number];
@@ -28,6 +45,7 @@ export interface ProducerEvent {
   eventKind: Kind; from?: string; to?: string; reasonCode: Reason; origin: Origin;
   operationId?: string; actorIdentity?: 'unknown'; action?: Action; result?: ActionResult;
   supervisor?: SupervisorTelemetry;
+  stopDiagnostics?: StopDiagnostics;
 }
 export interface ExecutionEvent extends ProducerEvent { version: 1; streamKey: string; sequence: number; recordedAt: string }
 const id = (s: unknown): s is string => typeof s === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,255}$/.test(s);
@@ -67,7 +85,7 @@ function stable(x: any): any {
   return x;
 }
 const canonical = (x: object): string => JSON.stringify(stable(x));
-const fields = ['eventId','observedAt','project','ticket','executionId','recoveryAttemptId','identityComplete','eventKind','from','to','reasonCode','origin','operationId','actorIdentity','action','result','supervisor'];
+const fields = ['eventId','observedAt','project','ticket','executionId','recoveryAttemptId','identityComplete','eventKind','from','to','reasonCode','origin','operationId','actorIdentity','action','result','supervisor','stopDiagnostics'];
 function producer(x: any): ProducerEvent {
   if (!x || typeof x !== 'object' || !id(x.eventId) || !id(x.project) || !validTime(x.observedAt)
     || x.ticket !== undefined && !ticket(x.ticket) || !KINDS.includes(x.eventKind) || !REASONS.includes(x.reasonCode)
@@ -94,7 +112,8 @@ function producer(x: any): ProducerEvent {
       || s.role !== undefined && !['diagnosis','review'].includes(s.role) || typeof s.intervention !== 'boolean'
       || s.usage !== null && (!s.usage || Object.keys(s.usage).sort().join() !== 'cost,tokens' || ![s.usage.tokens,s.usage.cost].every(n => Number.isSafeInteger(n) && n >= 0))) throw Error('Invalid supervisor telemetry');
   } else if (x.supervisor !== undefined) throw Error('Unexpected supervisor telemetry');
-  return Object.fromEntries(fields.filter(k => x[k] !== undefined).map(k => [k, x[k]])) as ProducerEvent;
+  if(x.stopDiagnostics !== undefined && !stopDiagnostics(x.stopDiagnostics))throw Error('Invalid provider stop diagnostics');
+  return Object.fromEntries(fields.filter(k => x[k] !== undefined).map(k => [k, k==='stopDiagnostics'?stopDiagnostics(x[k]):x[k]])) as ProducerEvent;
 }
 function parseEvent(x: any, stream: string, name: string): ExecutionEvent {
   if (x?.version !== 1) throw Error('unsupported-version');
@@ -220,7 +239,7 @@ export function exportEvents(state: string, filter: { project?: string; ticket?:
 }
 
 // Typed producer facts only. Legacy prose is never classified, persisted or treated as attribution.
-type RunObservation = { project?: string; iid: string; executionId?: string; updatedAt?: string; stage?: string; note?: string; queueReasons?: { code: string }[]; recovery?: { id?: string }; delivery?: { reasonCode: string } };
+type RunObservation = { project?: string; iid: string; executionId?: string; updatedAt?: string; stage?: string; note?: string; queueReasons?: { code: string }[]; recovery?: { id?: string }; delivery?: { reasonCode: string }; stopDiagnostics?: StopDiagnostics };
 const reasonAliases: Record<string, Reason> = { 'checks-pending': 'ci-pending', 'checks-missing': 'ci-pending', 'checks-failed': 'ci-failed', 'requirements': 'requirements-changed' };
 export function observedReason(r: RunObservation): Reason {
   const codes = [...(r.queueReasons ?? []).map(x => x.code), r.delivery?.reasonCode];
@@ -231,7 +250,7 @@ export function observeRun(state: string, previous: Partial<RunObservation>, nex
   try {
   const base = { project: next.project ?? 'unknown', ticket: next.iid, executionId: next.executionId, recoveryAttemptId: next.recovery?.id,
     identityComplete: !!next.project && !!next.executionId && (!next.recovery || !!next.recovery.id), observedAt: next.updatedAt ?? new Date().toISOString(), origin,
-    reasonCode: reason ?? observedReason(next) };
+    reasonCode: reason ?? observedReason(next), ...(next.stage==='stopped' && stopDiagnostics(next.stopDiagnostics)?{stopDiagnostics:stopDiagnostics(next.stopDiagnostics)}:{}) };
   const emit = (eventKind: Kind, eventId = randomUUID()) => observeEvent(state, { ...base, eventKind, eventId, from: previous.stage, to: next.stage });
   if (next.executionId && next.executionId !== previous.executionId) emit('execution-admitted', eventIdFor('execution-admitted', next.executionId));
   if (next.recovery?.id && next.recovery.id !== previous.recovery?.id) emit('recovery-admitted', eventIdFor('recovery-admitted', next.recovery.id));

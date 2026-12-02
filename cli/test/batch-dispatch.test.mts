@@ -18,6 +18,7 @@ import {projectLayoutPaths} from '../../orchestrator/project-layout.mts';
 import {freezeTicketInput} from '../../orchestrator/ticket-input.mts';
 import {commandContextSource} from '../../orchestrator/ticket-context-source.mts';
 import {claimRun,keyFor,readRuns} from '../../board/board.mts';
+import {exportEvents} from '../../board/execution-events.mts';
 import {batchLinks,gitlabBlockerIds} from '../../orchestrator/batch-links.mts';
 import {nativeGithub} from '../../orchestrator/selection-tracker.github.mts';
 import {nativeGitlab} from '../../orchestrator/selection-tracker.gitlab.mts';
@@ -137,7 +138,7 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
   assert.match(firstPass,/#25 held: .*graph/i);assert.match(firstPass,/#26 held: Waiting on #78/,'dependency comes only from the parent');
   if(kind==='gitlab') for(const n of [27,28]) assert.match(firstPass,new RegExp(`#${n} held: .*parent`,'i'));
   assert.doesNotMatch(readFileSync(calls,'utf8'),/issues\/79\b|issue view 79\b/,'foreign/unknown parent must not resolve the local decoy');
-  assert.deepEqual(ledger().map(r=>r[0]),['21']);const firstToken=ledger()[0][1];
+  assert.deepEqual(ledger().map(r=>r[0]),['21'],firstPass);const firstToken=ledger()[0][1];
   cmd('tick',{RESOLVED_EXTERNAL:'1'});const final=ledger();assert.deepEqual(final.map(r=>r[0]),['21','22']);assert.equal(final[0][1],firstToken);assert.notEqual(final[1][1],firstToken);
   // The fake Pi exits non-zero, a provider failure: each claimed member's turn is retried exactly once under the same claim.
   assert.deepEqual(readFileSync(turns,'utf8').trim().split('\n').map(s=>JSON.parse(s)),final.flatMap(r=>[r,r]));
@@ -176,12 +177,26 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
   const board=await import('../../board/board.mts');for(const n of [1,2]){board.setProject(`other${n}`);board.holdClaim(readRuns(p.state,false).find(r=>r.project===`other${n}`)!.claim);board.setStage('1',{stage:'waiting'})}board.holdClaim(undefined);
   // The first batch's landed prerequisite still has its approval card. Its observer may release that footprint, not transfer write authority.
   const other=submitBatch(p,'project',['31']);
-  const runOther=(observer:DeliveryObserver)=>dispatchBatch(p,'project',other.id,observer,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),load:async()=>async()=>{if(kind==='github')throw Error('fixture unclassified stop');return {status:'stopped',reason:'fixture',binding:{attempt:'another'}}}});
+  const diagnostic={phase:'protocol',providerTurns:33,toolRequests:33,toolServices:32,initialBytes:200,answerBytes:3000,contextBytes:4000,elapsedMs:1000,remainingMs:899000};
+  const runOther=(observer:DeliveryObserver)=>dispatchBatch(p,'project',other.id,observer,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),load:async()=>async()=>{if(kind==='github')throw Object.assign(Error('fixture pre-proposal stop'),{reasonCode:'tool-call-limit',diagnostics:{...diagnostic,exception:'arbitrary secret',path:'/untrusted/path'}});return {status:'stopped',reason:'fixture',binding:{attempt:'another'}}}});
   await runOther(unavailableDelivery);assert.ok(!readRuns(p.state,false).some(r=>r.iid==='31'));
   await runOther(obs);assert.equal(readRuns(p.state,false).find(r=>r.iid==='31')?.batchMember?.id,other.id);
   const otherSelection=()=>JSON.parse(readFileSync(join(p.state,'batches',other.id,'selection-31.json'),'utf8'));
-  assert.equal(otherSelection().reasonCode,'unspecified');
-  await runOther(obs);assert.equal(otherSelection().reasonCode,'unspecified');
+  const expectedCode=kind==='github'?'tool-call-limit':'unspecified';
+  assert.equal(otherSelection().reasonCode,expectedCode);
+  if(kind==='github') {
+    const stopped=readRuns(p.state,false).find(r=>r.iid==='31')!;
+    assert.equal(stopped.batchMember?.attempt,undefined,'pre-proposal stop has no gate attempt');
+    assert.deepEqual(stopped.stageHistory?.map(s=>s.stage),['implementing','stopped']);
+    assert.deepEqual(stopped.stopDiagnostics,diagnostic);assert.deepEqual(otherSelection().stopDiagnostics,diagnostic);
+    const event=exportEvents(p.state,{project:'org/repo',ticket:'31'}).events.find(e=>e.to==='stopped')!;
+    assert.equal(event.reasonCode,'tool-call-limit');assert.deepEqual(event.stopDiagnostics,diagnostic);
+    const log=readFileSync(join(projectLayoutPaths(root).logs,'run-31.log'),'utf8');
+    assert.match(log,/stop-diagnostics: /);assert.ok(log.includes(JSON.stringify(diagnostic)));
+    assert.doesNotMatch(JSON.stringify([stopped,otherSelection(),event,log]),/arbitrary secret|untrusted/);
+  }
+  await runOther(obs);assert.equal(otherSelection().reasonCode,expectedCode);
+  if(kind==='github')assert.deepEqual(otherSelection().stopDiagnostics,diagnostic);
   // The delivery double re-enters its supplied gate without a stage hook, as a moved head does, then lands.
   const delivered=submitBatch(p,'project',['32']);
   await dispatchBatch(p,'project',delivered.id,obs,{image:async()=>({ok:true,imageId:'sha256:'+'1'.repeat(64),cached:true}),

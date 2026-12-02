@@ -193,8 +193,11 @@ test('an implementer provider retry reaches the persisted attempt evidence redac
   const receipt=await runStandardBatchMember(member,loadTomlConfig(root),'sha256:'+'a'.repeat(64),()=> 'fixture-only');
   assert.equal(receipt.status,'approved');
   const stored=readBatchEvidence(input.state,receipt.binding.attempt)!;
-  assert.deepEqual(stored.providerRetries,[{role:'implementation',code:'provider-failed',reply:'',
-    stderr:'[pi-claude-subscription] relay POST /v1/messages rejected token [redacted] Unknown error from Claude CLI'}]);
+  assert.equal(stored.providerRetries?.length,1);
+  const {diagnostics,...retried}=stored.providerRetries![0];
+  assert.deepEqual(retried,{role:'implementation',code:'provider-failed',reply:'',
+    stderr:'[pi-claude-subscription] relay POST /v1/messages rejected token [redacted] Unknown error from Claude CLI'});
+  assert.equal(diagnostics?.phase,'provider');assert.equal(diagnostics?.providerTurns,1);assert.equal(diagnostics?.toolServices,0);
   assert(!JSON.stringify(stored).includes('fixture-only'),'stored retry evidence is redacted');
 });
 

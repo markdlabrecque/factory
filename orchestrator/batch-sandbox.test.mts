@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 import { installBatchFixture } from './fixtures/batch-review.mts';
 import { proposeImplementation, redactTail, type Stop } from './batch-sandbox.mts';
 
-type Step = {stdout:string;stderr?:string;corruptHistory?:boolean} | {exit:number;stderr:string;corruptHistory?:boolean};
+type Step = {stdout:string;stderr?:string;corruptHistory?:boolean;checkoutFailure?:boolean} | {exit:number;stderr:string;corruptHistory?:boolean};
 const IMAGE='sha256:'+'a'.repeat(64), SECRET='fixture-credential-value-0123456789abcdef';
 
 async function implementer(t:TestContext,steps:Step[]){
@@ -35,9 +35,11 @@ const prior=fs.readFileSync(file,'utf8').trim().split('\\n').length-1;
   const id=prior+i+1;fs.appendFileSync(file,JSON.stringify({type:'message',id:String(id),parentId:id===1?null:String(id-1),message})+'\\n');
 });
 if(step.corruptHistory)fs.appendFileSync(file,'invalid history\\n');
+if(step.checkoutFailure)fs.writeFileSync(${JSON.stringify(join(fixture.bin,'docker'))},${JSON.stringify(`#!${process.execPath}\nprocess.stderr.write('untrusted /private/path Bearer stolen');process.exit(1);`)});
 process.stderr.write(step.stderr??'');process.stdout.write(step.stdout);`);chmodSync(pi,0o700);
   const start=git('rev-parse','HEAD');
   return {git,start,run:(onRetry?:(retry:Stop)=>void)=>proposeImplementation(repo,IMAGE,start,'openai/fixture',()=>SECRET,'# Implement\nTicket',undefined,onRetry),
+    failCheckout:()=>{writeFileSync(join(fixture.bin,'docker'),`#!${process.execPath}\nprocess.stderr.write('untrusted /private/path Bearer stolen');process.exit(1);`);},
     prompts:()=>readFileSync(log,'utf8').trim().split('\n').filter(Boolean).map(s=>JSON.parse(s).prompt as string)};
 }
 const edit={stdout:JSON.stringify({tool:'edit',args:{edits:[{path:'docs/hello.md',content:'hello\n'}]}})};
@@ -59,7 +61,7 @@ for(const failure of ['tool','history','calls'] as const) test(`${failure} stop 
   const step={stdout,stderr:'provider diagnostic OTHER_API_TOKEN="private-token-123"',corruptHistory:failure==='history'};
   const r=await implementer(t,failure==='calls'?Array.from({length:33},()=>step):[step]);
   const error=await r.run().then(()=>assert.fail('expected a stop'),e=>e);
-  assert.equal(error.reasonCode,'unspecified');
+  assert.equal(error.reasonCode,failure==='history'?'history-invalid':failure==='calls'?'tool-call-limit':'tool-failed');
   assert(error.message.includes(JSON.stringify(stdout)));
   assert.match(error.message,/provider diagnostic OTHER_API_TOKEN=\[redacted\]/);
   assert.doesNotMatch(error.message,/private-token-123|Private provider turn unavailable/);
@@ -157,6 +159,30 @@ test('a provider failure on the first turn is retried; a second failure stops as
   assert.equal(r.prompts().length,2);
   assert.match(error.message,/^Implementation proposal unavailable \(provider-failed\); stderr: ".*Unknown error from Claude CLI"$/);
   assert(!error.message.includes(SECRET));
+});
+
+test('an initial checkout failure is classified before any provider turn without unsafe stderr',async t=>{
+  const r=await implementer(t,[]);r.failCheckout();
+  const error=await r.run().then(()=>assert.fail('expected stop'),e=>e);
+  assert.equal(error.reasonCode,'checkout-failed');assert.equal(error.diagnostics.phase,'checkout');
+  assert.equal(error.diagnostics.providerTurns,0);assert.deepEqual(r.prompts(),[]);
+  assert.doesNotMatch(JSON.stringify({message:error.message,diagnostics:error.diagnostics}),/untrusted|private|stolen/);
+});
+
+test('checkout execution failure after a valid read retains safe request/service provenance',async t=>{
+  const read=JSON.stringify({tool:'read',args:{side:'candidate',path:'docs/existing.md'}});
+  const r=await implementer(t,[{stdout:read,checkoutFailure:true}]);
+  const error=await r.run().then(()=>assert.fail('expected stop'),e=>e);
+  assert.equal(error.reasonCode,'checkout-failed');assert.equal(error.diagnostics.phase,'tool');
+  assert.equal(error.diagnostics.providerTurns,1);assert.equal(error.diagnostics.toolRequests,1);assert.equal(error.diagnostics.toolServices,0);
+  assert.doesNotMatch(JSON.stringify({message:error.message,diagnostics:error.diagnostics}),/untrusted|private|stolen/);
+});
+
+test('the ninth local check is refused with serviced versus requested counts',async t=>{
+  const run={stdout:JSON.stringify({tool:'run',args:{argv:['true']}})};
+  const r=await implementer(t,Array.from({length:9},()=>run));
+  const error=await r.run().then(()=>assert.fail('expected stop'),e=>e);
+  assert.equal(error.reasonCode,'local-check-limit');assert.equal(error.diagnostics.toolRequests,9);assert.equal(error.diagnostics.toolServices,8);
 });
 
 test('a proposal without a provider failure reports no retry',async t=>{

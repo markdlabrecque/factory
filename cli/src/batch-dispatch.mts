@@ -1,7 +1,7 @@
 // Explicit host dispatch only: reload owned membership, inspect recorded prerequisites, atomically claim and run the pinned member gate.
 // Join the approved host attempt to exact Git and tracker publication before releasing its admission claim.
 // Gate steps (implementing, verifying, pushing), including delivery-time rebuilds, are recorded as observational stages under the member's claim and appended,
-// redacted, to the member's `.factory/logs/run-<n>.log`, which `factory logs <n>` reads.
+// redacted, to the member's `.factory/logs/run-<n>.log`, which `factory logs <n>` reads. Safe pre-proposal stop counters persist without a gate row.
 import { batchDeliveryObserver, deliverReviewedBatchMember } from './batch-delivery.mts';
 import { claimBatchEntry } from './batch-entry.mts';
 import { join } from 'node:path';
@@ -30,6 +30,7 @@ import { runStateDir } from './runs.mts';
 import { projectWorkflow } from './workflow.mts';
 import type { Paths } from './paths.mts';
 import { REASONS, type Reason } from '../../board/execution-events.mts';
+import { stopDiagnostics, type StopDiagnostics } from '../../board/execution-events.mts';
 import type { BatchEvidence, runStandardBatchMember } from '../../orchestrator/batch-review.mts';
 
 type GateResult = Pick<BatchEvidence,'status'|'reason'> & {binding:Pick<BatchEvidence['binding'],'attempt'> & Partial<BatchEvidence['binding']>};
@@ -48,7 +49,8 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
   const rows=()=>readRuns(dir,false).filter(r=>r.project===tracker.project);
   const row=(iid:number)=>rows().find(r=>r.iid===String(iid));
   const prerequisites=new Map<number,number[]>();
-  const report=(iid:number,status:string,reason:string,reasonCode?:Reason)=>{
+  const report=(iid:number,status:string,reason:string,reasonCode?:Reason,diagnostics?:StopDiagnostics)=>{
+    diagnostics=stopDiagnostics(diagnostics)??stopDiagnostics(row(iid)?.stopDiagnostics);
     if(status==='held') {
       const prior=row(iid);
       if(prior?.batchMember?.id===id && prior.stage==='stopped') {
@@ -64,7 +66,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
       }
       reasonCode??='unspecified';
     }
-    writeDurable(join(store,`selection-${iid}.json`),JSON.stringify({batch:id,iid,status,reason,...(reasonCode?{reasonCode}:{}),prerequisites:prerequisites.get(iid)??[],nextAction:status==='held'?'Inspect the blocker or admission fence, then repeat this batch pass':status==='waiting'?'Reconcile delivery; approval alone cannot unblock dependants':status==='stopped'?'Inspect the stopped attempt without deleting its evidence':null,at:new Date().toISOString()})+'\n');
+    writeDurable(join(store,`selection-${iid}.json`),JSON.stringify({batch:id,iid,status,reason,...(reasonCode?{reasonCode}:{}),...(diagnostics?{stopDiagnostics:diagnostics}:{}),prerequisites:prerequisites.get(iid)??[],nextAction:status==='held'?'Inspect the blocker or admission fence, then repeat this batch pass':status==='waiting'?'Reconcile delivery; approval alone cannot unblock dependants':status==='stopped'?'Inspect the stopped attempt without deleting its evidence':null,at:new Date().toISOString()})+'\n');
     log(`#${iid} ${status}: ${reason}`);
   };
   const delivery:DeliveryObserver=(b,iid)=>{
@@ -175,7 +177,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
         };
         runLog('implementing',`claimed for batch ${id} at ${b.expectedHead.slice(0,12)}`);
         jobs.push((async()=>{
-          let completed=false, evidence:GateResult|undefined, reason='Gate unavailable; reconcile the claimed attempt', code:Reason|undefined;
+          let completed=false, evidence:GateResult|undefined, reason='Gate unavailable; reconcile the claimed attempt', code:Reason|undefined, diagnostics:StopDiagnostics|undefined;
           try {
             evidence=await runGate({repo:b.root,state:store,batch:id,destination:b.destinationRef,expectedHead:b.expectedHead,run:token,ticket,observeHead:async()=>({kind:'owned',head:owned().expectedHead}),onStage:stageMember},config,image!,credential);
             reason=evidence.status==='approved'?'Gate approved; awaiting observed delivery':evidence.reason;
@@ -190,7 +192,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
               completed='git' in result && result.git==='landed' && result.tracker==='complete';
               reason=result.reason;
             }
-          } catch(e) {reason=(e as Error).message;const c=(e as {reasonCode?:unknown}).reasonCode;code=REASONS.includes(c as Reason)?c as Reason:undefined;}
+          } catch(e) {reason=(e as Error).message;const c=(e as {reasonCode?:unknown}).reasonCode;code=REASONS.includes(c as Reason)?c as Reason:undefined;diagnostics=stopDiagnostics((e as {diagnostics?:unknown}).diagnostics);}
           const binding=evidence?.binding;
           const actual=evidence?.status!=='approved'?undefined:binding?.run===token && binding.ticket===iid && binding.batch===b.id && binding.destination===b.destinationRef && binding.project===`${identity.kind}://${identity.host}/${identity.project}` && binding.requirementsDigest===ticket.hash
             ? approvedFootprint(b.root,binding.expectedHead,binding.candidate) : ['*'];
@@ -200,8 +202,10 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
             const stage=completed?'done':evidence?.status==='approved'?'waiting':'stopped';
             if(stage==='stopped') code??='unspecified';
             const at=new Date().toISOString(), {key:_k,evidenceUrl:_u,activity:_a,activityAt:_t,...cur}=r;
-            writeRecord(dir,key,trackStage(cur,{...cur,stage,stageSince:at,claim:undefined,note:reason,updatedAt:at,batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},at),undefined,code);
-            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code);runLog(stage,`${reason}${code?` [${code}]`:''}`);
+            writeRecord(dir,key,trackStage(cur,{...cur,stage,stageSince:at,claim:undefined,note:reason,...(diagnostics?{stopDiagnostics:diagnostics}:{}),updatedAt:at,batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},at),undefined,code);
+            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code,diagnostics);runLog(stage,`${reason}${code?` [${code}]`:''}`);
+            // Fixed-field JSON gets its own line: a long redacted reply tail cannot truncate the counters.
+            if(diagnostics)runLog('stop-diagnostics',JSON.stringify(diagnostics));
           });
         })().catch(error=>{settlementErrors.push(error)}));
       } catch(e) {report(iid,'held',(e as Error).message);}

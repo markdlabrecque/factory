@@ -71,6 +71,24 @@ production state. Never relabel a fixture or a different image's evidence as thi
 
 `node --test cli/test/batch-dispatch.test.mts` covers membership and order with real host batch records, shared admission and disposable Git. The GitHub and GitLab command doubles answer only scoped tracker reads. An injected image/gate observes the claimed member and effective parent input without Docker or Pi. A fixture-owned branch advance and remote readback feed a trusted delivery observation; neither a prior approval nor incomplete tracker reads can authorize a dependant. Copied CLI dispatch and explicit tick use the host delivery observer. A fixture-owned Docker readiness double and stopped fake Pi record actual, distinct shared admission tokens: an unlabelled member on dispatch and a newly unblocked member after external closure on tick. The same fixtures cover GitHub foreign/unknown parents without a local-decoy lookup, GitLab hidden or uncountable incoming blockers, actual vs recorded merge destination on both trackers, and footprint release only after an observation on the owning batch. Policy units check malformed manifests, stale or missing manifest policy and preservation of known blockers. Dispatch checks durable holds for malformed graph files and a dependency declared only on the parent. GitLab Task cases supply the nullable parent project identity, including a foreign/unknown same-IID decoy. A disposable commit changes a path omitted by a narrow prediction; its settled reservation holds that conflicting ticket until observed delivery. Capacity cases retain foreign record bytes at cap one; managed-entry refusals preserve run and claim state, refresh obsolete idle holds and avoid racing an active publisher. This proves selection and admission, not the downstream write authority or live tracker visibility.
 
+## Provider-session stop provenance
+
+```sh
+node --test orchestrator/provider-session.test.mts orchestrator/batch-sandbox.test.mts cli/test/batch-dispatch.test.mts board/execution-events.test.mts
+```
+
+The accounting unit uses the exported session seam with a scripted process boundary,
+real private history validation and deterministic monotonic clock. It proves the exact
+saved read protocol, 32 serviced tools plus final done, the refused 33rd request,
+single/aggregate context bounds after service, input/answer bounds, distinct history,
+tool/transport/deadline stops and hostile diagnostic projection. Existing synthetic
+checkout/Pi fixtures retain auth/provider/malformed/no-edits and redaction coverage.
+One existing dispatch filesystem boundary checks a pre-proposal stop (no attempt binding)
+in durable run, selection, log and exported telemetry, including repeated-pass retention.
+It injects a classified gate error, not a live provider or Docker failure. No parser
+extraction, browser, paid model, live tracker, container or service manager is needed.
+These observations do not identify the cause of a previously uninstrumented stopped run.
+
 ## Prospective batch producer
 
 `node --test orchestrator/batch-review.test.mts` covers the standard batch producer against disposable Git, an irrelevant file over 1 MiB and strict Docker/Pi doubles. It exercises on-demand search/read, validated implementation edits, continuation in a private role history, and local checks pinned before and after edits. Scratch writes do not survive into another checkout. The Docker double asserts create/inspect/start/removal custody, injects synthetic image credentials and runs the fixed env/timeout/checkout entrypoint on the fixture host. The command verifies its Git identity and credential absence. This is a transport test, **not** real Docker confinement. Only run the double with synthetic repositories and known fixture argv. Review checks cover exact test source and host test outcome, scoped diff despite Git attributes, separate histories, inability to run or edit, absent staged assessment, cleanup/ownership failure and cancellation. The prospective attempt tests also exercise known head advance and exact rebuilds, unknown ownership, immutable checkpoints, exit/transport-status distinctions and durable rework charges. The flat-bundle fixture exercises both configured provider families without provider calls; changed inputs or stale evidence cannot authorize reuse.
