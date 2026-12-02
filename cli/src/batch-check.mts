@@ -33,7 +33,7 @@ export async function batchCheck(p: Paths, project: string, ticket?: string, d: 
   try {
     const root = batchRegistration(p, project).root;
     if (!existsSync(root)) throw Error(`Checkout missing: ${root}`);
-    config = loadTomlConfig(requireProjectLayout(root).assets);
+    config = loadTomlConfig(requireProjectLayout(root).assets, { strictOriginals: true });
     if (config.workflow.mode !== 'factory') throw Error('batch does not run complete workflow overrides');
     add('project', 'PASS', `${project} registered at ${root}; configuration readable`);
   } catch (e) { add('project', 'FAIL', `Project ${project}: ${(e as Error).message}; not checked: batch tests, image, credential${ticket ? ', ticket' : ''}`, 'Run factory project add <checkout> and fix .factory/factory.toml'); }

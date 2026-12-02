@@ -3,7 +3,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, renameSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { home, factoryBin } from './schedule-helpers.mts';
 import { factoryToml } from './config-fixture.mts';
@@ -82,6 +82,10 @@ test('each missing prerequisite fails with a fix hint and exit 1; nothing is wri
   assert.equal(elsewhere.code, 1); assert.equal(statuses(elsewhere.out)['run-state'], 'FAIL');
   const unset = await run(p, ['site'], { env: {}, docker: fakeDocker(false) });
   assert.match(JSON.parse(unset.out).checks.find((c: { id: string }) => c.id === 'credential').detail, /not set/);
+  const toml = join(p.home, 'site/.factory/factory.toml'), shared = join(p.home, 'shared.toml');
+  renameSync(toml, shared); symlinkSync(shared, toml);
+  const linked = await run(p, ['site'], { env: {}, docker: fakeDocker(false) });
+  assert.equal(linked.code, 1); assert.equal(statuses(linked.out).project, 'FAIL');
   writeFileSync(p.projects, JSON.stringify({ version: 1, projects: [{ name: 'gone', root: join(p.home, 'gone') }] }));
   const gone = await run(p, ['gone'], { env: {}, docker: fakeDocker(false) });
   assert.equal(gone.code, 1); assert.match(JSON.parse(gone.out).checks.find((c: { id: string }) => c.id === 'project').detail, /Checkout missing/);
