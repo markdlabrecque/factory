@@ -74,7 +74,10 @@ or compliance claim for arbitrary complete overrides in this slice.
 ```text
 factory batch submit <project> <ticket-id>...
 factory batch resume <project> <batch-id>
+factory batch check <project> [<ticket>] [--json]
 ```
+
+`factory batch check` is a read-only preflight. It prints one `PASS`, `FAIL`, `WARN` or `SKIP` line per prerequisite, with a fix hint, and exits 1 if any check fails. `--json` prints `{version, ok, checks[]}` instead. It checks that Factory is installed (manifest and runtime descriptor), that the project is registered with a readable standard-workflow configuration, that `ci.batch_test_argv` and `ci.batch_test_paths` are set, and that the configured image exists locally with the host UID/GID as its user (`docker image inspect` only, never a pull or build). The browser capability probe is not started: a cached success from an earlier batch passes, and no cache gives a `WARN`. It also checks that the family's credential is present in the environment: `CLAUDE_CODE_OAUTH_TOKEN` with the `sk-ant-oat` prefix for `anthropic`, `OPENAI_API_KEY` for `openai`. Validity is not checked, and values are never printed. With a ticket, it reads the ticket through the tracker CLI (read-only) and reports the model tier it resolves to, including the Mid default. Checks that depend on an unreadable configuration are `SKIP`. It writes no state and makes no provider calls or tracker writes.
 
 For example, `factory batch submit web 41 38` selects exactly those two tickets. Use a registered checkout name or root path and distinct positive decimal ticket numbers, not tracker URLs or repository-qualified IDs. The host checks each named open ticket against the configured tracker repository using the runtime tracker client (`gh` for GitHub, `glab` for GitLab). An unavailable client, unreadable response or unresolved hierarchy is a lookup hold, not a finding that the ticket is invalid. No ready label is required. In subtask mode a container with Tasks (GitLab) or sub-issues (GitHub) is not runnable; name the intended units individually. Unknown hierarchy is not evidence that a parent is runnable. Selection does not search labels or expand dependencies. After reserving the branch the command runs the admitted members in the foreground. Complete workflow overrides are not converted.
 
@@ -113,7 +116,7 @@ This repository's `.factory/factory.toml` selects the `anthropic` family (Claude
 4. Make sure host Pi lists the subscription models: `pi --offline --no-extensions -e ~/.pi/agent/extensions/pi-claude-subscription/index.ts --list-models pi-claude-subscription`.
 5. Store the Claude token in a private file (`chmod 600`) and pass it only to the submit command, for example `CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.factory-claude-token)" factory batch submit …`. Do not export it in your shell profile or put it in `factory.toml`. Use the same pattern for `factory batch resume`.
 6. Write a tiny docs-only ticket whose description contains `**Model tier:** small`. A missing tier defaults to Mid (Sonnet); an invalid or conflicting tier holds before dispatch.
-7. Run `factory batch submit <project> <ticket>`. Keep the batch ID it prints to stderr.
+7. Run `factory batch check <project> <ticket>` with the same credential prefix as submit, and fix every `FAIL`. Then run `factory batch submit <project> <ticket>`. Keep the batch ID it prints to stderr.
 8. If a member holds, read `outcomes[].reason` in the stdout JSON and fix that cause. Run `factory batch resume <project> <batch-id>`; never submit again. A **stopped** member is terminal for its batch: `batch resume` does not retry it. To try that work again, write a fresh ticket and submit a new batch.
 9. Success is `status: handed-off`, with the member showing `gate: approved`, `git: landed` and `tracker: complete`. The commit is on `factory/batch/<uuid>`.
 10. Review that branch and merge it yourself. Factory does not merge it onward.

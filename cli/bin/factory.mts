@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Batch submit/resume select explicit tickets and reconcile their owned integration ref without dispatching work.
+// Batch submit/resume select explicit tickets and reconcile their owned integration ref without dispatching work; batch check is a read-only preflight.
 // Telemetry exports local observations as JSON/JSONL without recording controls or reconciling state.
 // workflow status compares source/app/project content and local image identity without changing state.
 // config explain reads data-only configuration and runtime identity without starting work.
@@ -50,6 +50,7 @@ factory doctor [--project <name|path>] [--probe-filesystem] [--json]
 factory board start|stop|status
 factory batch submit <project> <ticket-id>...
 factory batch resume <project> <batch-id>
+factory batch check <project> [<ticket>] [--json]
 factory uninstall [--dry-run] [--purge | --keep-state]
 factory project add|ls|rm [path] [--json (ls)]
 factory init [path] --profile personal|client --repo <namespace/project> --image <image> [--host <gitlab host> --project-id <n>]
@@ -100,7 +101,7 @@ const SCHEMAS: Record<string, Record<string, { type: 'boolean' | 'string'; short
   selection: { project: { type: 'string' }, json: { type: 'boolean' } },
   config: { project: { type: 'string' }, json: { type: 'boolean' } },
   telemetry: { project: { type: 'string' }, ticket: { type: 'string' }, since: { type: 'string' }, format: { type: 'string' } },
-  batch: {}, tick: { project:{type:'string'}, batch:{type:'string'} }, supervise: {},
+  batch: { json: { type: 'boolean' } }, tick: { project:{type:'string'}, batch:{type:'string'} }, supervise: {},
 };
 try {
   const [command, ...rest] = process.argv.slice(2);
@@ -117,7 +118,7 @@ try {
       const result=await continueBatch(p,v.project,v.batch,true);
       console.log(JSON.stringify(result));
       if(result.error)process.exitCode=1;
-    } else if (command === 'batch') await batch(p, positionals);
+    } else if (command === 'batch') await batch(p, positionals, v);
     else if (command === 'init') {
       if (second || extra.length) throw new Error('Unexpected arguments');
       await init(p, first, v);
