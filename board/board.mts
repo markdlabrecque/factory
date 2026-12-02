@@ -10,7 +10,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 // Persisted transitions emit observations after authoritative locks, never on heartbeat writes.
 import { observeRun } from './execution-events.mts';
-import { claimLive, keyFor, newToken, ownerOf, processStart, readBaselineReservations, supervisorExclusion, withAdmission, writeDurable } from "./admission.mts";
+import { claimLive, keyFor, newToken, ownerOf, processStart, readBaselineReservations, rerunConflict, supervisorExclusion, withAdmission, writeDurable } from "./admission.mts";
 import type { AdmissionClaim, AdmissionTx, ClaimKind } from "./admission.mts";
 export { keyFor } from "./admission.mts";
 import { readAssessments, requestRefresh } from "./assessment.mts";
@@ -323,7 +323,7 @@ export function admitRun(tx: AdmissionTx, dir: string, o: AdmitOptions): Admitte
   if(o.rerun && (!transition || kind!=='normal'))return {ok:false,reason:'Rerun has already been admitted or lost its exact reservation; never relaunch it'};
   const claims = Object.entries(tx.state.claims).filter(([k, c]) => claimLive(c) && !(transition && k===key));
   const current = runs.find((r) => r.key === key);
-  const rerunHold=claims.find(([,c])=>c.kind==='rerun' && (keyFor('namespace',c.project)===keyFor('namespace',proj) || c.rerun?.root===root));
+  const rerunHold=claims.find(([,c])=>rerunConflict(c,proj,root));
   if(rerunHold)return {ok:false,reason:`Project held by preserving rerun ${rerunHold[1].rerun?.batch}; explicit named resume required`};
   // A legacy launch has no batch footprint contract. Never replace a batch record or race a live batch member.
   if (!o.patch?.batchMember && (current?.batchMember || runs.some(r => r.project === proj && r.batchMember && (inFlight(r) || r.stage==='waiting' && r.batchMember.gate==='approved'))))

@@ -11,10 +11,10 @@ import { freezeAcceptanceBundle } from './acceptance-custody.mts';
 import { freezeTicketInput } from './ticket-input.mts';
 import { prepareRuntimeBundle } from '../cli/src/runtime-bundle.mts';
 import { installPackages } from '../cli/test/runtime-fixture.mts';
-import { claimManagedEntry, readAdmission, readBaselineReservations } from '../board/admission.mts';
+import { claimManagedEntry, keyFor, readAdmission, readBaselineReservations } from '../board/admission.mts';
 import { claimRun } from '../board/board.mts';
 import { claimSupervisorHold } from '../cli/src/supervisor-admission.mts';
-import { reserveAcceptanceBaseline, startAcceptanceBaseline, readAcceptanceBaseline, cancelAcceptanceBaseline } from './acceptance-runner.mts';
+import { reserveAcceptanceBaseline, startAcceptanceBaseline, readAcceptanceBaseline, cancelAcceptanceBaseline, type BaselineRequest } from './acceptance-runner.mts';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { namespaceTransport } from './fixtures/acceptance-namespace.mts';
@@ -62,6 +62,32 @@ test('normal and recovery reservations exclude a baseline before it creates sepa
     const f=fixture(t);const run=claimRun({dir:f.paths.state,iid:'8',pid:process.pid,project:'owner/repo',cap:1,kind,...(kind==='recovery'?{attempt:'real-recovery-claim'}:{})});
     assert.equal(run.ok,true);assert.throws(()=>reserveAcceptanceBaseline(f.request,f.authorization),/held|capacity/);
     assert.equal(readBaselineReservations(f.paths.state).length,0);
+  }
+});
+
+test('pending reruns fence baseline roots and colliding namespaces but allow disjoint projects',t=>{
+  const f=fixture(t);
+  const request:BaselineRequest={...f.request,cap:2,project:{root:f.paths.project,
+    tracker:{kind:'gitlab',host:'other.test',project:'org/sub_repo'}}};
+  const otherRoot=join(f.root,'other');mkdirSync(otherRoot,{mode:0o700});
+  const token=requireCrypto.randomUUID(),batch=requireCrypto.randomUUID();
+  const claim={kind:'rerun' as const,token,project:'org/sub/repo',iid:'1',
+    owner:{pid:2147483647,start:'dead-owner'},at:'now',
+    rerun:{batch,predecessor:requireCrypto.randomUUID(),execution:requireCrypto.randomUUID(),digest:'a'.repeat(64),root:otherRoot}};
+  for(const scenario of ['namespace','root','disjoint']){
+    const reserved={...claim,rerun:{...claim.rerun,root:scenario==='root'?f.paths.project:otherRoot},
+      project:scenario==='namespace'?claim.project:'different/project'};
+    withAdmission(f.paths.state,tx=>{tx.state.claims={[keyFor('1',reserved.project)]:reserved};tx.commit()});
+    const before=readFileSync(join(f.paths.state,'admission/state.json'));
+    if(scenario==='disjoint'){
+      const handle=reserveAcceptanceBaseline(request,f.authorization);
+      assert.equal(readBaselineReservations(f.paths.state)[0].executionId,handle.executionId);
+      assert.deepEqual(readAdmission(f.paths.state).claims,{[keyFor('1',reserved.project)]:reserved});
+    }else{
+      assert.throws(()=>reserveAcceptanceBaseline(request,f.authorization),/project held/);
+      assert.deepEqual(readBaselineReservations(f.paths.state),[]);
+      assert.deepEqual(readFileSync(join(f.paths.state,'admission/state.json')),before);
+    }
   }
 });
 

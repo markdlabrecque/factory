@@ -209,6 +209,9 @@ const validEntry = (e: any): boolean => isObj(e) && str(e.id) && validAdmissionI
 export function admissionConflict(a: AdmissionIdentity, b: AdmissionIdentity): boolean {
   return a.root === b.root || keyFor('namespace', a.tracker.project) === keyFor('namespace', b.tracker.project);
 }
+export function rerunConflict(c: AdmissionClaim, tracker?: string, root?: string): boolean {
+  return c.kind === 'rerun' && (keyFor('namespace', c.project) === keyFor('namespace', tracker) || c.rerun?.root === root);
+}
 /** Unknown identity never establishes that an existing hold belongs to somebody else. */
 export function supervisorExclusion(s: AdmissionState, tracker?: string, root?: string): string | undefined {
   const hold = Object.values(s.supervisorHolds).find(h => !tracker || !root || h.project.root === root
@@ -228,7 +231,7 @@ export function claimManagedEntry(dir: string, project: AdmissionIdentity, onRef
       throw Error(message);
     };
     if (reason) refuse(reason);
-    const transition=Object.values(tx.state.claims).find(c=>c.kind==='rerun' && (keyFor('namespace',c.project)===keyFor('namespace',project.tracker.project) || c.rerun?.root===project.root));
+    const transition=Object.values(tx.state.claims).find(c=>rerunConflict(c,project.tracker.project,project.root));
     if(transition && transition.rerun?.batch!==rerunBatch)refuse(`Project held by preserving rerun ${transition.rerun?.batch}; resume that batch explicitly`);
     let baselines:BaselineReservation[];
     try { baselines=readBaselineReservations(dir); } catch(error) { return refuse((error as Error).message); }

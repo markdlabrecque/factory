@@ -180,7 +180,9 @@ tests are not evidence that an installed runtime or live store has been upgraded
 The owned baseline source API also requires the v1
 `admission/baselines.json` sidecar. Under the same shared lock, retained baseline
 reservations count against normal/recovery/delivery capacity; conflicting managed
-entries refuse them and supervisor acquisition requires their quiescence. Baselines
+entries refuse them and supervisor acquisition requires their quiescence. Pending
+rerun claims also refuse baseline admission at the same root or a colliding sanitized
+project namespace, even across tracker hosts or changed tracker configuration. Baselines
 are not implementation claims, run records or recovery attempts/charges. They survive
 controller/worker death, cancellation and ambiguous cleanup until exact-owned engine
 settlement. There is no age reaping or public force-release/retry command. Immutable
