@@ -64,10 +64,17 @@ Each event is one immutable JSON object.
 | optional `operationId` | Correlates an explicit control request and result |
 | optional `action`, `result`, `actorIdentity` | Explicit-control metadata only |
 | optional `supervisor` | Bounded hashed attribution, outcome and nullable known usage for supervisor journal observations only |
+| optional `stopDiagnostics` | Safe provider-stop phase and counters described below |
 
 Event kinds are `execution-admitted`, `stage-changed`, `parked-reason-changed`, `recovery-admitted`, `recovery-phase-changed`, `recovery-settled`, `action-requested` and `action-result`, plus `supervisor-observed` described below.
 
 The accepted reason-code enum is [`REASONS` in `board/execution-events.mts`](../board/execution-events.mts). Known structured queue codes are used directly. A stopped batch implementer carries its [structured stop code](execution-context.md#prospective-batch-attempt-host-api) from the host, not from its message text. Exact delivery codes `checks-pending` and `checks-missing` map to `ci-pending`; `checks-failed` maps to `ci-failed`. Legacy notes, arbitrary error text and unstructured recovery reasons remain `unspecified`. The enum is not a claim that every old producer supplies structured reasons.
+
+Standard batch stop events optionally carry `stopDiagnostics`, including when implementation failed before a proposal/gate row existed. This optional additive field does not change event version 1 or require migration; old records without it remain readable, and their missing counters are unknown. See [operator stop diagnostics](factory-cli.md#batch-provider-stop-diagnostics) for evidence locations and stop-category interpretation.
+
+The shared schema is [`StopDiagnostics` and `stopDiagnostics` in `board/execution-events.mts`](../board/execution-events.mts): `phase` is a whitelisted enum and counters are finite nonnegative integers bounded at 2,147,483,647. Producers saturate counters; the persistence boundary refuses invalid values and drops unknown diagnostic fields. No exception message, tool/prompt/response content, paths, transcripts or credentials are included. Existing note/reply/stderr redaction is separate and unchanged. Event validation accepts only the projected scalar diagnostic schema.
+
+See [operator counter semantics and historical limitations](factory-cli.md#batch-provider-stop-diagnostics). Counters describe host-observed session accounting, not tokens, provider-internal tools or successful edits. Event emission remains observational/best-effort; a missing event is not evidence of zero work.
 
 Project-less legacy writers use the reserved identity `unknown` and mark identity incomplete. Global scheduler controls use `factory:global`. A project pause remains possible for a deleted or incomplete checkout. If the command cannot resolve its tracker identity, it uses `factory:unresolved:<SHA-256 of registered root>` and marks identity incomplete, without exporting the path. These reserved streams appear in an unfiltered export.
 

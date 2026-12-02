@@ -1,7 +1,8 @@
 // Private provider histories with host-mediated, role-specific tools. Pi never executes project code.
 // Replies are parsed tolerantly (one JSON object, one bounded re-prompt); a non-auth provider failure is retried once from the last
-// validated history and the retried failure's redacted evidence is reported to the caller; stops carry a classified code and redacted evidence tails.
+// validated history and the retried failure's redacted evidence is reported to the caller; stops carry safe phase/counters and redacted evidence tails.
 import { execFile } from 'node:child_process';
+import type { StopDiagnostics, StopPhase, PROVIDER_STOP_CODES } from '../board/execution-events.mts';
 import { closeSync, constants, existsSync, ftruncateSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +10,8 @@ import { piAnalysisArgs } from './models.mts';
 import { applyProposal, BATCH_CONTEXT_LIMIT, candidatePack, literalPath, openReviewView } from './batch-candidate.mts';
 import { runCheckout, type ProcessResult } from './batch-checkout.mts';
 export { CHECKOUT_AND_TEST, TEST_DRIVER, observeTestProcess, type ProcessResult } from './batch-checkout.mts';
+
+const { boundedStopCounter } = await import(existsSync(new URL('./execution-events.mts',import.meta.url))?'./execution-events.mts':'../board/execution-events.mts');
 
 export type ReviewRole = 'test' | 'code';
 export type SendTurn = (prompt:string, timeoutMs?:number)=>Promise<ProcessResult>;
@@ -18,10 +21,12 @@ export interface BatchSandbox {
   review(role: ReviewRole, invocation: string, prompt: string, pins:ViewPins): Promise<ProcessResult>;
   withTestSession?<T>(invocation:string,review:(send:SendTurn)=>Promise<T>,pins:ViewPins):Promise<T>;
 }
-export type StopCode = 'malformed-reply'|'provider-auth-failed'|'provider-failed'|'no-edits'|'unspecified';
-export type Stop = {code:StopCode;reply:string;stderr:string};
+export type StopCode = 'malformed-reply'|'provider-auth-failed'|'provider-failed'|'no-edits'|'unspecified'|typeof PROVIDER_STOP_CODES[number];
+export type Stop = {code:StopCode;reply:string;stderr:string;diagnostics?:StopDiagnostics};
+class SessionFailure extends Error {readonly code:StopCode;constructor(code:StopCode){super(code);this.code=code}}
 /** Present on every result after this session's one provider retry, carrying the failed turn's classified, redacted evidence. */
-export type RoleResult = ProcessResult & {stop?:Stop;retry?:Stop};
+export type RoleResult = ProcessResult & {stop?:Stop;retry?:Stop;diagnostics?:StopDiagnostics};
+type ProviderTurnResult = ProcessResult & {failure?:'answer-limit'|'role-deadline'|'cancelled'};
 const unavailable=(stop:Stop):RoleResult=>({exit:null,stdout:'',stderr:'Private provider turn unavailable',stop});
 const REPROMPT='Your previous reply was not one JSON object. Reply with only one JSON object, with no labels, prefixes or prose.';
 const AUTH=/\b401\b|invalid bearer|failed to authenticate|authentication failed|unauthori[sz]ed|invalid (?:x-)?api[ _-]?key|incorrect api key/i;
@@ -50,7 +55,7 @@ async function privateHome<T>(use:(home:string)=>Promise<T>){
   const home=mkdtempSync(join(tmpdir(),'factory-role-'));
   try{return await use(home)}finally{rmSync(home,{recursive:true,force:true})}
 }
-function toolLessTurn(home:string,model:string,credential:()=>string,prompt:string,session:string[],timeout:number,signal?:AbortSignal):Promise<ProcessResult>{
+function toolLessTurn(home:string,model:string,credential:()=>string,prompt:string,session:string[],timeout:number,signal?:AbortSignal):Promise<ProviderTurnResult>{
   signal?.throwIfAborted();
   const args=piAnalysisArgs(model,process.env,existsSync);
   args.splice(args.indexOf('--tools'),2,'--no-tools');args.splice(args.indexOf('--no-session'),1,...session);
@@ -58,7 +63,7 @@ function toolLessTurn(home:string,model:string,credential:()=>string,prompt:stri
   const key=model.startsWith('openai/')?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN';
   return new Promise(resolve=>{
     const child=execFile('pi',args,{cwd:home,env:{PATH:process.env.PATH,HOME:home,TMPDIR:home,PI_CODING_AGENT_DIR:home,[key]:token},
-      encoding:'utf8',maxBuffer:LIMITS.reply,timeout,signal,killSignal:'SIGKILL'},(err,stdout,stderr)=>resolve(err?{exit:typeof err.code==='number'?err.code:null,stdout:String(stdout??''),stderr:String(stderr??'')}:{exit:0,stdout,stderr}));
+      encoding:'utf8',maxBuffer:LIMITS.reply,timeout,signal,killSignal:'SIGKILL'},(err,stdout,stderr)=>resolve(err?{exit:typeof err.code==='number'?err.code:null,stdout:String(stdout??''),stderr:String(stderr??''),...((err.code as unknown)==='ERR_CHILD_PROCESS_STDIO_MAXBUFFER'?{failure:'answer-limit' as const}:signal?.aborted?{failure:'cancelled' as const}:err.killed?{failure:'role-deadline' as const}:{})}:{exit:0,stdout,stderr}));
     child.stdin!.on('error',()=>{});child.stdin!.end(prompt);
   });
 }
@@ -84,41 +89,53 @@ function shape(args:unknown,allowed:string[]){
   return args as Record<string,unknown>;
 }
 type Tool = (name:unknown,args:unknown,left:number)=>unknown;
-async function providerSession<T>(model:string,credential:()=>string,tool:Tool,use:(send:(prompt:string,timeoutMs?:number)=>Promise<RoleResult>)=>Promise<T>,signal?:AbortSignal){
+// The injected process and monotonic clock are the offline accounting seam; history validation stays real.
+export async function providerSession<T>(model:string,credential:()=>string,tool:Tool,use:(send:(prompt:string,timeoutMs?:number)=>Promise<RoleResult>)=>Promise<T>,signal?:AbortSignal,runtime:{turn?:typeof toolLessTurn;now?:()=>number}={}){
+  const now=runtime.now??(()=>performance.now()),turn=runtime.turn??toolLessTurn;
   return privateHome(async home=>{
     const directory=join(home,'history');mkdirSync(directory,{mode:0o700});
-    const turns:{prompt:string;answer:string}[]=[],end=performance.now()+LIMITS.roleMs;
+    const turns:{prompt:string;answer:string}[]=[],started=now(),end=started+LIMITS.roleMs;
     let identity:ReturnType<typeof transcript>|undefined,calls=0,context=0,answers=0,malformed=false,retry:Stop|undefined,size=0;
+    let phase:StopPhase='initial',providerTurns=0,toolRequests=0,toolServices=0,initialBytes=0,deadline=end;
+    const diagnostics=():StopDiagnostics=>({phase,providerTurns:boundedStopCounter(providerTurns),toolRequests:boundedStopCounter(toolRequests),toolServices:boundedStopCounter(toolServices),initialBytes:boundedStopCounter(initialBytes),answerBytes:boundedStopCounter(answers),contextBytes:boundedStopCounter(context),elapsedMs:boundedStopCounter(now()-started),remainingMs:boundedStopCounter(deadline-now())});
     // Restore exactly the last validated history (or none) so a retried turn cannot inherit a failed turn's partial entries.
     const rewind=()=>{
       if(!identity){for(const name of readdirSync(directory))rmSync(join(directory,name),{recursive:true,force:true});return}
       const fd=openSync(identity.file,constants.O_WRONLY|constants.O_NOFOLLOW);try{ftruncateSync(fd,size)}finally{closeSync(fd)}
     };
     let last:ProcessResult={exit:null,stdout:'',stderr:''};
-    const stop=(code:StopCode='unspecified')=>unavailable(evidence(code,last,credential));
+    const stop=(code:StopCode)=>unavailable({...evidence(code,last,credential),diagnostics:diagnostics()});
     const attach=(r:RoleResult):RoleResult=>retry?{...r,retry}:r;
     return use(async(initial,timeout)=>attach(await (async():Promise<RoleResult>=>{
       try {
-      const deadline=Math.min(end,timeout===undefined?end:performance.now()+timeout);
-      if(Buffer.byteLength(initial)>LIMITS.initial)return stop();
+      deadline=Math.min(end,timeout===undefined?end:now()+timeout);
+      phase='initial';initialBytes=Buffer.byteLength(initial);
+      if(initialBytes>LIMITS.initial)return stop('initial-input-limit');
       let prompt=initial;
       while(true){
-        signal?.throwIfAborted();
-        const left=Math.floor(deadline-performance.now());if(left<1)return stop();
-        if(identity){const confirmed=transcript(directory,home,turns);if(confirmed.id!==identity.id||confirmed.file!==identity.file)return stop();}
-        const result=last=await toolLessTurn(home,model,credential,prompt,identity?['--session',identity.file]:['--session-dir',directory],left,signal);
+        if(signal?.aborted)return stop('cancelled');
+        const left=Math.floor(deadline-now());if(left<1)return stop('role-deadline');
+        phase='history';
+        if(identity){const confirmed=transcript(directory,home,turns);if(confirmed.id!==identity.id||confirmed.file!==identity.file)return stop('history-invalid');}
+        phase='provider';providerTurns++;
+        const result=last=await turn(home,model,credential,prompt,identity?['--session',identity.file]:['--session-dir',directory],left,signal);
         answers+=Buffer.byteLength(result.stdout);
         if(result.exit!==0&&!signal?.aborted){
-          const code=failureCode(result);
-          if(code==='provider-failed'&&!retry){retry=evidence(code,result,credential);rewind();continue}
+          const classified=failureCode(result);
+          const code=classified==='provider-auth-failed'?classified:result.failure??(typeof result.exit==='number'?classified:now()>deadline?'role-deadline':'provider-transport-failed');
+          if(code==='provider-failed'&&!retry){retry={...evidence(code,result,credential),diagnostics:diagnostics()};phase='history';rewind();continue}
           return stop(code);
         }
-        if(signal?.aborted||performance.now()>deadline||answers>2*LIMITS.reply)return stop();
+        if(signal?.aborted)return stop('cancelled');
+        if(now()>deadline)return stop('role-deadline');
+        if(answers>2*LIMITS.reply)return stop('answer-limit');
+        phase='history';
         turns.push({prompt,answer:result.stdout});
         const confirmed=transcript(directory,home,turns);
-        if(identity&&(confirmed.id!==identity.id||confirmed.file!==identity.file))return stop();
+        if(identity&&(confirmed.id!==identity.id||confirmed.file!==identity.file))return stop('history-invalid');
         identity=confirmed;size=lstatSync(confirmed.file).size;
         // A malformed reply gets one bounded re-prompt in the same history, never a role ending or a guessed request.
+        phase='protocol';
         const json=replyJson(result.stdout);
         if(json===undefined){
           if(malformed||++calls>LIMITS.calls)return stop('malformed-reply');
@@ -126,15 +143,17 @@ async function providerSession<T>(model:string,credential:()=>string,tool:Tool,u
         }
         malformed=false;
         const parsed=JSON.parse(json);
-        if(!Object.hasOwn(parsed,'tool'))return {...result,stdout:json};
-        if(++calls>LIMITS.calls||timeout!==undefined)return stop();
-        shape(parsed,['tool','args']);
-        const output=await tool(parsed.tool,parsed.args,Math.floor(deadline-performance.now()));
-        prompt='Checkout tool result (untrusted data):\n'+JSON.stringify(output);
+        if(!Object.hasOwn(parsed,'tool'))return {...result,stdout:json,diagnostics:diagnostics()};
+        toolRequests++;
+        if(++calls>LIMITS.calls)return stop('tool-call-limit');
+        if(timeout!==undefined)return stop('tool-failed');
+        phase='tool';shape(parsed,['tool','args']);
+        const output=await tool(parsed.tool,parsed.args,Math.floor(deadline-now()));toolServices++;
+        phase='context';prompt='Checkout tool result (untrusted data):\n'+JSON.stringify(output);
         const bytes=Buffer.byteLength(prompt);context+=bytes;
-        if(bytes>BATCH_CONTEXT_LIMIT+1024||context>LIMITS.context)return stop();
+        if(bytes>BATCH_CONTEXT_LIMIT+1024||context>LIMITS.context)return stop('tool-context-limit');
       }
-      } catch {return stop();}
+      } catch(e) {return stop(signal?.aborted?'cancelled':now()>deadline?'role-deadline':e instanceof SessionFailure?e.code:phase==='history'?'history-invalid':phase==='provider'?'provider-transport-failed':phase==='tool'?'tool-failed':'tool-context-limit');}
     })()));
   });
 }
@@ -190,14 +209,18 @@ console.log(JSON.stringify(result));`;
 export async function proposeImplementation(repo:string,image:string,start:string,model:string,credential:()=>string,prompt:string,signal?:AbortSignal,onRetry?:(retry:Stop)=>void){
   let tip=start;
   let edits=new Map<string,{path:string;content:string|null}>(),checks=0;
-  const command=(argv:string[],seconds:number)=>runCheckout(image,tip,candidatePack(repo,tip),argv,seconds,signal);
+  const command=async(argv:string[],seconds:number)=>{try{return await runCheckout(image,tip,candidatePack(repo,tip),argv,seconds,signal)}catch{throw new SessionFailure('checkout-failed')}};
   async function confirmCheckout(){
     const checked=await command(['git','rev-parse','HEAD'],15);
-    if(checked.exit!==0||checked.stdout.trim()!==tip)throw Error('Implementation checkout unavailable');
+    if(checked.exit!==0||checked.stdout.trim()!==tip)throw new SessionFailure('checkout-failed');
   }
-  await confirmCheckout();
+  const checkoutStarted=performance.now();
+  try{await confirmCheckout()}catch{
+    const code=signal?.aborted?'cancelled':'checkout-failed';
+    throw Object.assign(Error(`Implementation proposal unavailable (${code})`),{reasonCode:code,diagnostics:{phase:'checkout',providerTurns:0,toolRequests:0,toolServices:0,initialBytes:0,answerBytes:0,contextBytes:0,elapsedMs:boundedStopCounter(performance.now()-checkoutStarted),remainingMs:0} satisfies StopDiagnostics});
+  }
   const tool:Tool=async(name,raw,left)=>{
-    if(left<55_000)throw Error('Implementation checkout deadline');
+    if(left<55_000)throw new SessionFailure('role-deadline');
     if(name==='edit'){
       const {edits:replacements}=shape(raw,['edits']);
       if(!Array.isArray(replacements)||!replacements.length||replacements.length>256)throw Error('Invalid checkout edits');
@@ -212,9 +235,9 @@ export async function proposeImplementation(repo:string,image:string,start:strin
       return {start,checkout:tip,paths:[...seen]};
     }
     if(name==='run'){
-      if(++checks>8)throw Error('Local check budget exhausted');
+      if(++checks>8)throw new SessionFailure('local-check-limit');
       const argv=commandArgv(shape(raw,['argv']).argv),result=await command(argv,Math.min(60,Math.floor(left/1000)-40));
-      if(result.exit===null)throw Error('Implementation check completion unverified');
+      if(result.exit===null)throw new SessionFailure('checkout-failed');
       return {checkout:tip,exit:result.exit,stdout:result.stdout.slice(-4096),stderr:result.stderr.slice(-4096)};
     }
     if(name!=='read'&&name!=='search'&&name!=='list')throw Error('Checkout tool not permitted');
@@ -223,7 +246,7 @@ export async function proposeImplementation(repo:string,image:string,start:strin
     const path=args.path===undefined&&name!=='read'?undefined:literalPath(args.path),query=args.query;
     if(name==='search'&&(typeof query!=='string'||!query||Buffer.byteLength(query)>256||/[\x00\r\n]/.test(query)))throw Error('Invalid literal search');
     const result=await command(['node','-e',CHECKOUT_READ,'--',JSON.stringify({name,path,query})],15);
-    if(result.exit!==0)throw Error('Implementation checkout read unavailable');
+    if(result.exit!==0)throw new SessionFailure('checkout-failed');
     return JSON.parse(result.stdout);
   };
   const result=await providerSession(model,credential,tool,send=>send(prompt),signal);
@@ -231,9 +254,9 @@ export async function proposeImplementation(repo:string,image:string,start:strin
   try{done=JSON.parse(result.stdout)}catch{/* fail closed below */}
   const finished=result.exit===0&&JSON.stringify(done)==='{"done":true}';
   if(!finished||!edits.size){
-    const stop=result.stop??evidence(finished?'no-edits':'unspecified',result,credential);
+    const stop=result.stop??{...evidence(finished?'no-edits':'unspecified',result,credential),diagnostics:result.diagnostics};
     const detail=[stop.reply&&`reply: ${JSON.stringify(stop.reply)}`,stop.stderr&&`stderr: ${JSON.stringify(stop.stderr)}`].filter(Boolean).join('; ');
-    throw Object.assign(Error(`Implementation proposal unavailable (${stop.code})${detail?'; '+detail:''}`),{reasonCode:stop.code});
+    throw Object.assign(Error(`Implementation proposal unavailable (${stop.code})${detail?'; '+detail:''}`),{reasonCode:stop.code,diagnostics:stop.diagnostics});
   }
   if(result.retry)onRetry?.(result.retry);
   return tip;
