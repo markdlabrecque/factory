@@ -74,6 +74,26 @@ function currentEvidence(raw:string):BatchEvidence {
     JSON.stringify(evidence.tests?.argv)!==JSON.stringify(gate.argv)||[evidence.tests,...evidence.reviews].some(r=>JSON.stringify(r?.binding)!==JSON.stringify(evidence.binding)))throw Error('Unverifiable recorded gate inputs');
   return evidence;
 }
+/** Passive pre-proposal eligibility: both consumed attempts and unconsumed ready deltas exclude a fresh rerun. */
+export function batchMemberHasGateState(state:string, project:string, batch:string, ticket:number, members?:readonly number[]):boolean {
+  const path=join(state,'batch-review.sqlite');
+  const stat=lstatSync(path,{throwIfNoEntry:false});
+  if(!stat)return false;
+  if(!stat.isFile() || stat.nlink!==1 || stat.uid!==process.getuid?.() || stat.mode&0o077
+    || ['-wal','-shm','-journal'].some(suffix=>lstatSync(path+suffix,{throwIfNoEntry:false})))throw Error('Gate journal ownership or outstanding writer state unknown');
+  const db=openStore(state,true);
+  try {
+    let seen=0;
+    for(const row of db.prepare('SELECT scope FROM attempts UNION ALL SELECT scope FROM ready_deltas').iterate()) {
+      if(++seen>10000 || typeof row.scope!=='string' || Buffer.byteLength(row.scope)>4096)throw Error('Gate scope inventory exceeds eligibility read bound');
+      const scope=JSON.parse(row.scope);
+      if(!Array.isArray(scope) || scope.length!==3 || scope[0]!==project || scope[1]!==batch || !Number.isSafeInteger(scope[2]) || scope[2]<1 || members && !members.includes(scope[2]))throw Error('Foreign or malformed gate scope');
+    }
+    const scope=JSON.stringify([project,batch,ticket]);
+    return !!db.prepare('SELECT 1 FROM attempts WHERE scope=? LIMIT 1').get(scope)
+      || !!db.prepare('SELECT 1 FROM ready_deltas WHERE scope=? LIMIT 1').get(scope);
+  } finally { db.close(); }
+}
 /** Read the host record, not a payload-provided receipt. A pending/crashed attempt has no evidence. */
 export function readBatchEvidence(state: string, attempt: string): BatchEvidence | null {
   const db = openStore(state,true);

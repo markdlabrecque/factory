@@ -27,7 +27,7 @@ export function claimBatchEntry(dir:string, store:string, batch:BatchIdentity, p
       publish(iid,'held',reason);
     }
   }
-  try { return claimManagedEntry(dir,project,refused); }
+  try { return claimManagedEntry(dir,project,refused,batch.rerun?.batch); }
   catch(error) {
     if(!recorded) refused((error as Error).message); // no validated lock snapshot: immutable evidence only
     throw error;

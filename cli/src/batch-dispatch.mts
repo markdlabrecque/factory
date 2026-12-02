@@ -1,15 +1,17 @@
 // Explicit host dispatch only: reload owned membership, inspect recorded prerequisites, atomically claim and run the pinned member gate.
 // Join the approved host attempt to exact Git and tracker publication before releasing its admission claim.
 // Gate steps (implementing, verifying, pushing), including delivery-time rebuilds, are recorded as observational stages under the member's claim and appended,
-// redacted, to the member's `.factory/logs/run-<n>.log`, which `factory logs <n>` reads. Safe pre-proposal stop counters persist without a gate row.
+// redacted, to `.factory/logs/run-<n>-<execution>.log`, selected by `factory logs <n> [--batch <id>]`. Safe pre-proposal stop counters persist without a gate row.
+import { terminalHandoff } from './batch-history.mts';
+import { prepareRerunRun, recordRerunAdmission } from './batch-rerun.mts';
 import { batchDeliveryObserver, deliverReviewedBatchMember } from './batch-delivery.mts';
 import { claimBatchEntry } from './batch-entry.mts';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { appendFileSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
+import { appendFileSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, realpathSync } from 'node:fs';
 import { readBoundedText } from '../../orchestrator/ownership.mts';
 import { approvedFootprint } from './batch-footprint.mts';
-import { releaseManagedEntry, withAdmission, writeDurable } from '../../board/admission.mts';
+import { releaseManagedEntry, readAdmission, withAdmission, writeDurable } from '../../board/admission.mts';
 import { claimRun, keyFor, readRuns, trackStage, writeRecord, type Stage } from '../../board/board.mts';
 import { projectLayoutPaths } from '../../orchestrator/project-layout.mts';
 import { redactTail } from '../../orchestrator/batch-sandbox.mts';
@@ -37,7 +39,9 @@ type GateResult = Pick<BatchEvidence,'status'|'reason'> & {binding:Pick<BatchEvi
 type MemberGate = (...args:Parameters<typeof runStandardBatchMember>)=>Promise<GateResult>;
 type GateHost = { deliver?:typeof deliverReviewedBatchMember; image:typeof checkImageCapabilities; load:(root:string)=>Promise<MemberGate> };
 const standardGate:GateHost={deliver:deliverReviewedBatchMember,image:checkImageCapabilities,load:async root=>(await import(pathToFileURL(join(root,'batch-review.mts')).href)).runStandardBatchMember};
-export async function dispatchBatch(paths:Paths, project:string, id:string, observe:DeliveryObserver=batchDeliveryObserver(paths,project), gate:GateHost=standardGate, onClaim?:()=>void, log:(s:string)=>void=console.log) {
+export async function dispatchBatch(paths:Paths, project:string, id:string, observe:DeliveryObserver=batchDeliveryObserver(paths,project), gate:GateHost=standardGate, onClaim?:()=>void, log:(s:string)=>void=console.log, rerunAuthorized?:string) {
+  const historical=terminalHandoff(paths,project,id);
+  if(historical) {log(JSON.stringify(historical));return 0;}
   const owned=()=>readOwnedBatch(paths,project,id), batch=owned(), dir=runStateDir(paths), store=join(paths.state,'batches',id);
   if(dir!==paths.state) throw Error('Batch dispatch requires the registered host run-state directory');
   const workflow=projectWorkflow(paths,batch.root), config=workflow.config, tracker=config.TRACKER, host=tracker.host??tracker.gitlabHost!;
@@ -48,6 +52,8 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
   const identity={kind:tracker.kind,host,project:tracker.project}, source=commandContextSource(identity,tracker.projectId,process.env,batch.repositoryId);
   const rows=()=>readRuns(dir,false).filter(r=>r.project===tracker.project);
   const row=(iid:number)=>rows().find(r=>r.iid===String(iid));
+  const transition=(iid:number)=>batch.rerun && rerunAuthorized===id && readAdmission(dir).claims[keyFor(String(iid),tracker.project)]?.kind==='rerun';
+  if(batch.rerun && readAdmission(dir).claims[keyFor(String(batch.members[0]),tracker.project)]?.kind==='rerun' && rerunAuthorized!==id)throw Error(`Pending preserving rerun; use factory batch resume ${project} ${id}`);
   const prerequisites=new Map<number,number[]>();
   const report=(iid:number,status:string,reason:string,reasonCode?:Reason,diagnostics?:StopDiagnostics)=>{
     const prior=row(iid);
@@ -78,7 +84,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
     const b=owned();
     if(!b.members.includes(iid)) throw Error('Ticket is not a saved member');
     const existing=row(iid);
-    if(existing || lstatSync(join(dir,keyFor(String(iid),tracker.project)+'.json'),{throwIfNoEntry:false})) throw Error('Existing or unreadable ticket record; reconcile before dispatch');
+    if(!transition(iid) && (existing || lstatSync(join(dir,keyFor(String(iid),tracker.project)+'.json'),{throwIfNoEntry:false}))) throw Error('Existing or unreadable ticket record; reconcile before dispatch');
     resolveMembers(config,[iid],b.repositoryId);
     const t=adapter.ticket(iid,true);
     if(t.iid!==iid || !['open','opened'].includes(t.state??'') || t.labels?.some(l=>[...config.LABELS.exclude,config.LABELS.needsHuman].includes(l))) throw Error('Member closed, excluded or unknown; inspect tracker');
@@ -119,7 +125,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
         if(fact.state==='satisfied') {report(iid,'delivered','Observed delivery on the owned batch');continue;}
         if(observation.state==='unknown' && gate===standardGate) {report(iid,'held',observation.reason);continue;}
         if(!prior && (observation.state==='waiting' || observation.state==='stopped' || observation.state==='landed')) {report(iid,'held',fact.reason??'Observed prior work; reconcile before dispatch');continue;}
-        if(prior?.batchMember?.id===id) {report(iid,prior.stage,`${prior.note ?? 'Existing batch run'}; ${fact.reason ?? 'inspect the existing run'}`);continue;}
+        if(prior?.batchMember?.id===id && !transition(iid)) {report(iid,prior.stage,`${prior.note ?? 'Existing batch run'}; ${fact.reason ?? 'inspect the existing run'}`);continue;}
         const first=collect(iid);
         if(!config.config.batchTests) throw Error('Configure batch tests before dispatch');
         if(!image) {
@@ -145,11 +151,13 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
         if(owned().expectedHead!==b.expectedHead) throw Error('Owned batch moved during admission; repeat dispatch');
         policy.assertCurrent();
         const claim=claimRun({dir,project:tracker.project,projectRoot:b.root,iid:String(iid),pid:process.pid,cap:config.dispatch.maxConcurrent,
-          patch:{batchMember:{id,repositoryId:b.repositoryId,footprint,policyIdentity:policy.policyIdentity},starting:false,title:ticket.context.child.title,ticketHash:ticket.hash,stage:'implementing',parentIid:ticket.context.parent?.iid.toString()},
+          patch:{batchMember:{id,repositoryId:b.repositoryId,footprint,policyIdentity:policy.policyIdentity,logVersion:1},starting:false,title:ticket.context.child.title,ticketHash:ticket.hash,stage:'implementing',parentIid:ticket.context.parent?.iid.toString()},
+          ...(transition(iid)?{rerun:{batch:id,prepare:(run,current)=>prepareRerunRun(paths,project,b,run,current),admitted:(run,claim)=>recordRerunAdmission(paths,project,b,run,claim.at)}}:{}),
           also:(current,busyKeys)=>{
-            if(current) throw Error('Ticket already has a run; reconcile before dispatch');
+            if(current && !transition(iid)) throw Error('Ticket already has a run; reconcile before dispatch');
             if(JSON.stringify(graphFor(iid,ticket.hash,b.expectedHead))!==JSON.stringify(graph)) throw Error('Recorded graph changed before claim; repeat dispatch');
             for(const r of rows()) {
+              if(transition(iid) && r.iid===String(iid))continue;
               const pending=r.stage==='waiting' && r.batchMember?.gate==='approved' && (!r.executionId || !settled.has(r.executionId));
               if(!pending && !busyKeys.has(r.key) && (!r.branch || r.mergedAt)) continue;
               const conflicts=overlap(footprint,policyFootprint(r.batchMember,policy.policyIdentity),pending?[]:config.GRAPH.conflictIgnore);
@@ -160,10 +168,19 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
         onClaim?.();
         const token=claim.run.claim!, key=keyFor(String(iid),tracker.project), credential=()=>process.env[config.AGENT.family==='openai'?'OPENAI_API_KEY':'CLAUDE_CODE_OAUTH_TOKEN']??'';
         // Observational only: a log or stage write failure never changes the gate or delivery outcome.
-        const runLog=(stage:string,note:string)=>{try{
+        const runLog=(stage:string,note:string)=>{try{withAdmission(dir,tx=>{
+          const current=row(iid);
+          if(tx.state.claims[key]?.token!==token || current?.claim!==token || current.batchMember?.id!==id)return;
           const logs=projectLayoutPaths(b.root).logs;mkdirSync(logs,{recursive:true});
-          appendFileSync(join(logs,`run-${iid}.log`),`${new Date().toISOString()} batch ${id} #${iid} ${stage}: ${redactTail(note,[credential()],600)}\n`);
-        }catch{}};
+          const file=join(logs,`run-${iid}-${token}.log`), stat=lstatSync(file,{throwIfNoEntry:false});
+          if(realpathSync(logs)!==logs || stat && (!stat.isFile() || stat.nlink!==1 || stat.uid!==process.getuid?.()))return;
+          const fd=openSync(file,constants.O_APPEND|constants.O_CREAT|constants.O_WRONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK,0o600);
+          try {
+            const opened=fstatSync(fd);
+            if(!opened.isFile() || opened.nlink!==1 || opened.uid!==process.getuid?.() || stat && (stat.ino!==opened.ino || stat.dev!==opened.dev))return;
+            appendFileSync(fd,`${new Date().toISOString()} batch ${id} execution ${token} #${iid} ${stage}: ${redactTail(note,[credential()],600)}\n`);
+          } finally {closeSync(fd);}
+        })}catch{}};
         const stageMember=(stage:Stage,note:string)=>{runLog(stage,note);try{withAdmission(dir,tx=>{
           const r=row(iid);
           if(tx.state.claims[key]?.token!==token || r?.claim!==token || r.stage===stage) return;
@@ -196,6 +213,8 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
           const binding=evidence?.binding;
           const actual=evidence?.status!=='approved'?undefined:binding?.run===token && binding.ticket===iid && binding.batch===b.id && binding.destination===b.destinationRef && binding.project===`${identity.kind}://${identity.host}/${identity.project}` && binding.requirementsDigest===ticket.hash
             ? approvedFootprint(b.root,binding.expectedHead,binding.candidate) : ['*'];
+          runLog(completed?'done':evidence?.status==='approved'?'waiting':'stopped',`${reason}${code?` [${code}]`:''}`);
+          if(diagnostics)runLog('stop-diagnostics',JSON.stringify(diagnostics));
           withAdmission(dir,tx=>{
             const r=row(iid);
             if(tx.state.claims[key]?.token!==token || r?.claim!==token || r.batchMember?.id!==id) throw Error('Batch claim changed; reconcile without replay');
@@ -203,9 +222,7 @@ export async function dispatchBatch(paths:Paths, project:string, id:string, obse
             if(stage==='stopped') code??='unspecified';
             const at=new Date().toISOString(), {key:_k,evidenceUrl:_u,activity:_a,activityAt:_t,...cur}=r;
             writeRecord(dir,key,trackStage(cur,{...cur,stage,stageSince:at,claim:undefined,note:reason,...(diagnostics?{stopDiagnostics:diagnostics}:{}),updatedAt:at,batchMember:{...r.batchMember,...(actual?{footprint:actual}:{}),attempt:binding?.attempt,gate:evidence?.status}},at),undefined,code);
-            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code,diagnostics);runLog(stage,`${reason}${code?` [${code}]`:''}`);
-            // Fixed-field JSON gets its own line: a long redacted reply tail cannot truncate the counters.
-            if(diagnostics)runLog('stop-diagnostics',JSON.stringify(diagnostics));
+            delete tx.state.claims[key];tx.commit();report(iid,stage,reason,code,diagnostics);
           });
         })().catch(error=>{settlementErrors.push(error)}));
       } catch(e) {report(iid,'held',(e as Error).message);}

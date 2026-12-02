@@ -4,10 +4,12 @@ import { chmodSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeDurable } from '../../board/admission.mts';
 import { readBoundedText } from '../../orchestrator/ownership.mts';
-import { batchCommandStore, inspectBatchHead, readOwnedBatch, resumeBatch, type BatchIdentity } from './batch.mts';
+import { batchCommandStore, batchMemberLocation, inspectBatchHead, readOwnedBatch, resumeBatch, type BatchIdentity } from './batch.mts';
 import { batchDeliveryObserver, readBatchDelivery, readBatchGate } from './batch-delivery.mts';
 import { dispatchBatch } from './batch-dispatch.mts';
 import { batchRegistration } from './project-registry.mts';
+import { reserveRerun } from './batch-rerun.mts';
+import { terminalHandoff } from './batch-history.mts';
 import type { Paths } from './paths.mts';
 
 function saved(file:string) {
@@ -48,9 +50,7 @@ function summarize(p:Paths,project:string,dir:string,b:BatchIdentity,observedHea
 export async function continueBatch(p:Paths,selector:string,id:string,singlePass=false) {
   const project=batchRegistration(p,selector).root,dir=batchCommandStore(p,project,id),file=join(dir,'handoff.json');
   function historical(){
-    const result=saved(file);
-    if(result && (result.id!==id || result.root!==project || result.status!=='handed-off'))throw Error('Invalid historical batch handoff');
-    return result;
+    return terminalHandoff(p,project,id);
   }
   const previous=historical();if(previous)return previous;
   // Separate from short claim/ref mutexes. SQLite releases this private coordinator fence on process death.
@@ -66,10 +66,16 @@ export async function continueBatch(p:Paths,selector:string,id:string,singlePass
     const concurrent=historical();if(concurrent)return concurrent;
     let progress=false;
     try {
+      const requested=saved(join(dir,'batch.json'));
+      if(requested.version===3) {
+        if(singlePass)throw Error(`Preserving transitions require explicit factory batch resume ${selector} ${id}`);
+        const pending=batchMemberLocation(p,project,id,requested.members[0]).identity;
+        reserveRerun(p,project,pending);
+      }
       resumeBatch(p,project,id);
       do {
         progress=false;
-        await dispatchBatch(p,project,id,batchDeliveryObserver(p,project),undefined,()=>{progress=true},singlePass?console.log:console.error);
+        await dispatchBatch(p,project,id,batchDeliveryObserver(p,project),undefined,()=>{progress=true},singlePass?console.log:console.error,singlePass?undefined:id);
         const b=readOwnedBatch(p,project,id), result=summarize(p,project,dir,b,b.expectedHead,null);
         if(result.status==='handed-off'){
           if(readOwnedBatch(p,project,id).expectedHead!==result.observedHead)throw Error('Batch moved before handoff; inspect the remote branch');

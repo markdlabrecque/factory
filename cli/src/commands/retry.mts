@@ -1,17 +1,11 @@
-// `factory retry <ticket> [--project <name>]`: clear a failed run so the next dispatcher pass picks the ticket up
-// again. Deletes the run's record in Factory's run-state folder (the same as deleting the JSON file by hand), only
-// when the run is stopped: failed, or its process exited without finishing. A done, live, queued or waiting run is
-// refused, and so is a ticket with no record. It never deletes branches, logs or evidence: if a `<ticket>-*` branch
-// is left (locally or on origin, as last fetched), it says so, because the dispatcher skips a ticket that has one.
-// Since #75 it also refuses a card an admission claim protects (board/admission.mts): any recovery claim (released only
-// once its attempt's container is confirmed gone), a launch claim whose owner may still run, or an admission record it
-// cannot read (unknown). It keeps the ticket's ownership receipt (<state>/ownership/), so a later repair still knows
-// which branch and worktree Factory created.
+// Legacy non-batch retry: shared-admission/raw-CAS removal of a stopped run for the next dispatcher pass.
+// Batch-owned rows and preserving-transition fences always refuse with explicit batch guidance. Unknown/live/recovery
+// ownership refuses too. Branches, logs, evidence and ownership receipts remain; leftover ticket branches are reported.
 // Explicit retries record unknown-actor request/result pairs; branch and evidence cleanup is unchanged.
 import { startAction } from '../../../board/execution-events.mts';
 import { execFileSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
-import { keyFor, ownerState, readAdmission } from '../../../board/admission.mts';
+import { readFileSync, rmSync } from 'node:fs';
+import { claimLive, keyFor, withAdmission } from '../../../board/admission.mts';
 import type { Paths } from '../paths.mts';
 import { findRun, resolveProject, runStateDir, ticketId } from '../runs.mts';
 export type RetryOptions = { project?: string; cwd?: string };
@@ -30,22 +24,22 @@ export async function retry(p: Paths, ticket: string | undefined, o: RetryOption
   try {
   const { file, run } = findRun(p, ctx, iid);
   if (!run) { done('no-op'); throw new Error(`No run record for #${iid} in ${ctx.name} (${file}); the next pass can already pick it up.`); }
+  if(run.batchMember)throw Error(`Batch-owned runs cannot be deleted by retry; inspect the stopped execution, then use factory batch submit ${ctx.name} ${iid} --rerun-from ${run.batchMember.id} --execution ${run.executionId??'<exact-execution-id>'} if eligible`);
+  const raw=readFileSync(file,'utf8');
   if (run.stage !== 'stopped') {
     const why = run.stage === 'done' ? 'finished' : run.stage === 'queued' || run.stage === 'waiting' ? `${run.stage}; the dispatcher re-checks it every pass` : `still running (stage ${run.stage}, pid ${run.pid})`;
     done('refused');
     throw new Error(`#${iid} in ${ctx.name} is ${why}. Only a stopped run can be retried.`);
   }
-  let claims;
-  try { claims = readAdmission(runStateDir(p)).claims; }
-  catch (e) { done('refused', 'ownership-unknown'); throw new Error(`#${iid} in ${ctx.name} may be claimed, and the claim is unknown: ${(e as Error).message}`); }
-  const claim = claims[keyFor(iid, ctx.tracker)];
-  if (claim && (claim.kind === 'recovery' || ownerState(claim.owner) !== 'dead')) {
-    done('refused', 'ownership-unknown');
-    throw new Error(claim.kind === 'recovery'
+  try {withAdmission(runStateDir(p),tx=>{
+    if(readFileSync(file,'utf8')!==raw || JSON.parse(raw).batchMember)throw Error('Run changed; refusing stale retry removal');
+    const claim=tx.state.claims[keyFor(iid,ctx.tracker)];
+    if(claim && claimLive(claim))throw Error(claim.kind==='recovery'
       ? `#${iid} in ${ctx.name} is held by recovery attempt ${claim.attempt} until its container is confirmed gone; not cleared.`
+      : claim.kind==='rerun'?`#${iid} is held by preserving rerun ${claim.rerun?.batch}; resume it explicitly`
       : `#${iid} in ${ctx.name} is claimed by process ${claim.owner.pid}, which may still be running; not cleared.`);
-  }
-  rmSync(file, { force: true });
+    rmSync(file,{force:true});
+  })}catch(e){done('refused','ownership-unknown');throw Error(`#${iid} in ${ctx.name}: claim is unknown or protected: ${(e as Error).message}`);}
   done('changed');
   console.log(`Cleared #${iid} in ${ctx.name}${run.note ? ` (was stopped: ${run.note})` : ''}. The next pass picks it up.`);
   const branches = ticketBranches(ctx.root, iid);

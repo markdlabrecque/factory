@@ -11,7 +11,7 @@
 import { tomlIdentity } from '../../orchestrator/project-config.mts';
 import { requireProjectLayout } from '../../orchestrator/project-layout.mts';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { keyFor, PARKED, TERMINAL } from '../../board/board.mts';
@@ -19,6 +19,7 @@ import type { RunState } from '../../board/board.mts';
 import type { Paths } from './paths.mts';
 import { scaffoldName } from './paths.mts';
 import { canonicalRoot, readRegistry } from './projects.mts';
+import { historicalRun, privateFile } from './batch-history.mts';
 import type { Project } from './projects.mts';
 export type ProjectContext = Project & { scaffold: string; tracker: string };
 export type Run = RunState & { key: string };
@@ -116,5 +117,17 @@ export function findRun(p: Paths, ctx: ProjectContext, ticket: string, dir = run
 
 /** A ticket's run log, as dispatch.mts writes it (`.factory/logs/run-<n>.log`). It may not exist yet. */
 export const runLog = (ctx: ProjectContext, ticket: string) => join(ctx.scaffold, 'logs', `run-${ticketId(ticket)}.log`);
+/** Batch logs select one validated execution. Legacy attribution is explicit, never a fallback for a missing scoped log. */
+export function executionLog(p:Paths,ctx:ProjectContext,ticket:string,batch?:string):{file:string;legacy:boolean} {
+  const iid=ticketId(ticket), current=join(runStateDir(p),keyFor(iid,ctx.tracker)+'.json');
+  const run=batch?historicalRun(p,ctx.root,batch,Number(iid)):lstatSync(current,{throwIfNoEntry:false})?JSON.parse(privateFile(current,1<<20,false)):undefined;
+  if(run!==undefined && (!run || typeof run!=='object' || Array.isArray(run) || run.iid!==iid || run.project!==ctx.tracker))throw Error('Current execution identity mismatch');
+  if(run?.batchMember?.logVersion!==undefined && run.batchMember.logVersion!==1)throw Error('Unknown execution log format');
+  if(run?.batchMember?.logVersion===1) {
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(run.executionId??''))throw Error('Invalid log execution identity');
+    return {file:join(ctx.scaffold,'logs',`run-${iid}-${run.executionId}.log`),legacy:false};
+  }
+  return {file:runLog(ctx,iid),legacy:true};
+}
 /** A ticket's repair log, as the recovery launcher writes it (`.factory/logs/recover-<n>.log`, recovery-run.mts). */
 export const recoveryLog = (ctx: ProjectContext, ticket: string) => join(ctx.scaffold, 'logs', `recover-${ticketId(ticket)}.log`);

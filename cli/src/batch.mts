@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { closeSync, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, realpathSync, unlinkSync } from 'node:fs';
 import { dirname, join, relative, isAbsolute, resolve } from 'node:path';
-import { durableDirectory, syncDirectory, withAdmissionLock, writeDurable } from '../../board/admission.mts';
+import { durableDirectory, syncDirectory, withAdmissionLock, writeDurable, validRerunBinding, readAdmission, keyFor, type RerunBinding } from '../../board/admission.mts';
 import { readBoundedText } from '../../orchestrator/ownership.mts';
 import { loadTomlConfig } from '../../orchestrator/project-config.mts';
 import { requireProjectLayout } from '../../orchestrator/project-layout.mts';
@@ -87,9 +87,10 @@ function checkTracking(root:string, id?:string) {
 function verifyRepository(c:Context, expected:string) {
   if (trackerRepositoryId(c.config) !== expected) throw Error('Batch held: tracker repository identity changed');
 }
-export type BatchIdentity = { version:2; id:string; root:string; repository:string; repositoryId:string; members:number[]; baseRef:string; sourceSha:string; destinationRef:string; expectedHead:string };
+export type BatchIdentity = { version:2|3; id:string; root:string; repository:string; repositoryId:string; members:number[]; baseRef:string; sourceSha:string; destinationRef:string; expectedHead:string; rerun?:RerunBinding };
 type Pending = { next:string; attempt:string };
 type Record = BatchIdentity & { phase:'creating'|'ready'|'advancing'; pending:Pending|null };
+const recordKeys=(version:number)=>['version','id','root','repository','repositoryId','members','baseRef','sourceSha','destinationRef','expectedHead','phase','pending',...(version===3?['rerun']:[])].sort().join();
 function observe(c:Context, ref:string): string|null {
   const out = git(c.root,'ls-remote','--refs','--',checkedOrigin(c),ref);
   if (!out) return null;
@@ -118,7 +119,7 @@ function load(dir:string,c:Context,id:string): Record {
   if (inspectDirectory(lockDir)) privatePath(lockDir,true);
   const file = join(dir,'batch.json'); privatePath(file,false);
   const r = JSON.parse(readBoundedText(file,1<<20,'batch record'));
-  if (r?.version !== 2 || typeof r.repositoryId !== 'string' || !r.repositoryId || r.id !== id || r.root !== c.root || r.repository !== c.repository || r.destinationRef !== destination(id)
+  if (!r || Object.keys(r).sort().join()!==recordKeys(r.version) || !(r?.version === 2 && r.rerun === undefined || r?.version === 3 && validRerunBinding(r.rerun) && r.rerun.batch === id && r.rerun.root === c.root && r.members?.length === 1) || typeof r.repositoryId !== 'string' || !r.repositoryId || r.id !== id || r.root !== c.root || r.repository !== c.repository || r.destinationRef !== destination(id)
       || !isSha(r.sourceSha) || !isSha(r.expectedHead) || typeof r.baseRef !== 'string' || !r.baseRef.startsWith('refs/heads/')
       || r.baseRef.startsWith('refs/heads/factory/batch/') || !Array.isArray(r.members) || !r.members.every(Number.isSafeInteger))
     throw Error('Missing or mismatched batch ownership');
@@ -133,8 +134,8 @@ function load(dir:string,c:Context,id:string): Record {
 }
 function save(dir:string,r:Record) { writeDurable(join(dir,'batch.json'),JSON.stringify(r)+'\n'); }
 function identity(r:Record):BatchIdentity {
-  const {version,id,root,repository,repositoryId,members,baseRef,sourceSha,destinationRef,expectedHead} = r;
-  return {version,id,root,repository,repositoryId,members,baseRef,sourceSha,destinationRef,expectedHead};
+  const {version,id,root,repository,repositoryId,members,baseRef,sourceSha,destinationRef,expectedHead,rerun} = r;
+  return {version,id,root,repository,repositoryId,members,baseRef,sourceSha,destinationRef,expectedHead,...(rerun?{rerun}: {})};
 }
 function receipt(dir:string,r:Record):boolean {
   const file = join(dir,r.pending!.attempt+'.push');
@@ -213,7 +214,7 @@ function recordPush(dir:string,r:Record,marker:string,args:string[]) {
     throw error;
   } finally { if (fd !== undefined) closeSync(fd); }
 }
-export function submitBatch(p:Paths,project:string,ids:string[],onReserved?: (id:string)=>void):BatchIdentity {
+export function prepareBatch(p:Paths,project:string,ids:string[], rerun?:RerunBinding):BatchIdentity {
   const members = batchMembers(ids), c = context(p,project);
   checkTracking(c.root);
   const repositoryId = trackerRepositoryId(c.config);
@@ -225,11 +226,16 @@ export function submitBatch(p:Paths,project:string,ids:string[],onReserved?: (id
   // The checkout may be stale; fetch only the pinned commit, without changing any checkout or local branch.
   batchStore(p,c.root);
   fetchCommit(c,repositoryId,sourceSha);
-  const id = randomUUID(), dir = location(p,id), parent = batchStore(p,c.root);
+  if (rerun && (!validRerunBinding(rerun) || rerun.root !== c.root || members.length !== 1)) throw Error('Invalid rerun request');
+  const id = rerun?.batch ?? randomUUID(), dir = location(p,id), parent = batchStore(p,c.root);
   verifyRepository(c,repositoryId);
   durableDirectory(parent); privatePath(parent,true); mkdirSync(dir,{mode:0o700}); syncDirectory(parent);
-  const r:Record = {version:2,id,root:c.root,repository:c.repository,repositoryId,members,baseRef,sourceSha,destinationRef:destination(id),expectedHead:sourceSha,phase:'creating',pending:{next:sourceSha,attempt:randomUUID()}};
+  const r:Record = {version:rerun?3:2,id,root:c.root,repository:c.repository,repositoryId,members,baseRef,sourceSha,destinationRef:destination(id),expectedHead:sourceSha,phase:'creating',pending:{next:sourceSha,attempt:randomUUID()},...(rerun?{rerun}: {})};
   save(dir,r);
+  return identity(r);
+}
+export function submitBatch(p:Paths,project:string,ids:string[],onReserved?: (id:string)=>void):BatchIdentity {
+  const {id}=prepareBatch(p,project,ids);
   onReserved?.(id);
   try { return resumeBatch(p,project,id); } catch (e) { throw Error(`Batch ${id}: ${(e as Error).message}`); }
 }
@@ -245,7 +251,9 @@ export function batchCommandStore(p:Paths,project:string,id:string) {
   batchStore(p,root); privatePath(dirname(dir),true); privatePath(dir,true);
   const file=join(dir,'batch.json'); privatePath(file,false);
   const original=JSON.parse(readBoundedText(file,1<<20,'batch identity'));
-  if(original.id!==id || original.root!==root || original.version!==2 || original.destinationRef!==destination(id)) throw Error('Mismatched batch command identity');
+  if(!original || Object.keys(original).sort().join()!==recordKeys(original.version) || original.id!==id || original.root!==root || ![2,3].includes(original.version) || (original.version===3 && (!validRerunBinding(original.rerun) || original.rerun.batch!==id || original.rerun.root!==root)) || original.destinationRef!==destination(id)) throw Error('Mismatched batch command identity');
+  if(!isSha(original.sourceSha) || !isSha(original.expectedHead) || typeof original.repository!=='string' || typeof original.repositoryId!=='string' || !original.repositoryId || !Array.isArray(original.members))throw Error('Invalid batch command record');
+  batchMembers(original.members.map(String));
   return dir;
 }
 /** Passive dispatch/delivery lookup; an incomplete transaction requires explicit operator resume. */
@@ -256,7 +264,11 @@ export function readOwnedBatch(p:Paths,project:string,id:string):BatchIdentity {
 }
 export function resumeBatch(p:Paths,project:string,id:string):BatchIdentity {
   const dir = location(p,id), c = context(p,project), r = load(dir,c,id);
-  if (check(dir,c,r) === 'ready') return identity(r);
+  if(r.rerun && r.phase !== 'ready') {
+    const claim=readAdmission(p.state).claims[keyFor(String(r.members[0]),c.config.TRACKER.project)];
+    if(claim?.kind!=='rerun' || JSON.stringify(claim.rerun)!==JSON.stringify(r.rerun)) throw Error('Pending rerun needs its exact durable shared reservation; use named batch resume');
+  }
+  if (check(dir,c,r) === 'ready') {if(r.rerun)durableDirectory(dir);return identity(r);}
   return withAdmissionLock(dir,() => {
     const current = load(dir,c,id), action = check(dir,c,current);
     if (action === 'ready') return identity(current);

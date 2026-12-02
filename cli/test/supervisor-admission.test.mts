@@ -32,7 +32,7 @@ test('schema migration refuses optional-exclusion bypass, missing v2 collections
   const v1 = { version: 1, claims: {}, generations: { saved: 12 }, recovery: { saved: { admitted: 3, pending: [], candidates: { ['b'.repeat(64)]: 'saved-attempt' } } } };
   const migrated = migrateAdmission(v1);
   assert.deepEqual(migrated.generations, v1.generations); assert.deepEqual(migrated.recovery, v1.recovery);
-  for (const invalid of [{ ...v1, supervisorHolds: {} }, { ...v1, entries: {} }, { ...v1, version: 2 }, { ...emptyAdmission(), version: 3 }, { ...emptyAdmission(), supervisorHolds: null }])
+  for (const invalid of [{ ...v1, supervisorHolds: {} }, { ...v1, entries: {} }, { ...v1, version: 2 }, { ...emptyAdmission(), version: 4 }, { ...emptyAdmission(), supervisorHolds: null }])
     assert.throws(() => migrateAdmission(invalid), /Unsupported admission/);
 });
 
@@ -61,7 +61,7 @@ test('durable schema, v1 compatibility, full mediation, exact fences and shared 
   const legacy: any = { version: 1, claims: { 'owner_repo--7': { token: 'claim', project: 'owner/repo', iid: '7', kind: 'recovery', owner: ownerOf(process.pid), at: 'saved', attempt: 'attempt' } },
     generations: { 'owner/repo': 19 }, recovery: { 'owner/repo': { admitted: 4, pending: [{ id: 'attempt', iid: '7', root: checkout, at: 'saved', branch: 'saved-branch', log: 'log', container: 'container', record: 'record' }], candidates: { ['a'.repeat(64)]: 'attempt' } } } };
   const bytes = JSON.stringify(legacy); writeFileSync(file, bytes);
-  const migrated = readAdmission(dir); assert.equal(migrated.version, 2); assert.equal(readFileSync(file, 'utf8'), bytes);
+  const migrated = readAdmission(dir); assert.equal(migrated.version, 3); assert.equal(readFileSync(file, 'utf8'), bytes);
   for (const key of ['claims','generations','recovery']) assert.deepEqual(migrated[key], legacy[key]);
   withAdmission(dir, tx => tx.commit());
   assert.throws(() => oldRead(dir), /Unsupported admission/);

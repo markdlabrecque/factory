@@ -224,6 +224,10 @@ test('immutable admission projection excludes only exact own identity and uses n
   assert.throws(()=>supervisorInputOwnership(admission,project,own),/foreign supervisor hold/,'namespace aliases conflict without generation changes');
   admission.supervisorHolds.foreign.project.tracker.project='unrelated/project';
   assert.deepEqual(supervisorInputOwnership(admission,project,own),before,'unrelated ownership does not recursively enter material basis');
+  admission.claims['unrelated_project--9']={kind:'rerun',project:'unrelated/project',iid:'9',token:'11111111-1111-4111-8111-111111111111',owner:{pid:123,start:'dead-start'},at:'saved',
+    rerun:{root:project.root,batch:'22222222-2222-4222-8222-222222222222',predecessor:'33333333-3333-4333-8333-333333333333',execution:'44444444-4444-4444-8444-444444444444',digest:'a'.repeat(64)}};
+  assert.throws(()=>supervisorInputOwnership(admission,project,own),/managed entry\/claim/,'a same-root rerun fence conflicts even under another tracker namespace');
+  delete admission.claims['unrelated_project--9'];
   admission.supervisorHolds.own={...own,invocationId:'replacement',fence:'replacement',owner:{pid:124,start:'foreign'}};
   assert.throws(()=>supervisorInputOwnership(admission,project,own),/own supervisor hold missing\/mismatched/);
   assert.equal(admission.generations['owner/repo'],3);

@@ -10,7 +10,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 // Persisted transitions emit observations after authoritative locks, never on heartbeat writes.
 import { observeRun } from './execution-events.mts';
-import { claimLive, keyFor, newToken, ownerOf, processStart, readBaselineReservations, releaseClaim, supervisorExclusion, withAdmission, writeDurable } from "./admission.mts";
+import { claimLive, keyFor, newToken, ownerOf, processStart, readBaselineReservations, supervisorExclusion, withAdmission, writeDurable } from "./admission.mts";
 import type { AdmissionClaim, AdmissionTx, ClaimKind } from "./admission.mts";
 export { keyFor } from "./admission.mts";
 import { readAssessments, requestRefresh } from "./assessment.mts";
@@ -77,7 +77,7 @@ export interface RunState {
   executionId?: string; // unique normal admission; legacy runs cannot authorize delivery
   payloadCustody?: { version: 1; nonce: string }; // private source journal pointer; never readiness/projection authority
   stopDiagnostics?: import('./execution-events.mts').StopDiagnostics;
-  batchMember?: { id:string; repositoryId:string; footprint:string[]; policyIdentity?:string; attempt?:string; gate?:string };
+  batchMember?: { id:string; repositoryId:string; footprint:string[]; policyIdentity?:string; attempt?:string; gate?:string; logVersion?:1 };
   implementationBaseSha?: string; // #150: actual historical before revision, preserved across repairs
   acceptanceBaseline?: { version: 1; bindingDigest: string; sha: string }; // original full-scope/current-host admission binding, never replaced by repair
   verification?: { id: string; tip: string; requirementsHash: string }; // informational host proof pointer
@@ -216,7 +216,7 @@ function writeStage(tx: AdmissionTx, iid: string, patch: Partial<RunState>): voi
   const exclusion = supervisorExclusion(tx.state, project, realpathSync(process.env.FACTORY_PROJECT_ROOT ?? process.cwd()));
   if (exclusion) throw Error(exclusion);
   const activeClaim = tx.state.claims[keyFor(iid, project)];
-  if (activeClaim && claimLive(activeClaim) && activeClaim.token !== held) return;
+  if (activeClaim?.kind==='rerun' || activeClaim && claimLive(activeClaim) && activeClaim.token !== held) return;
   mkdirSync(stateDir(), { recursive: true });
   const file = resolve(stateDir(), `${keyFor(iid, project)}.json`);
   let cur: Partial<RunState> = {};
@@ -227,6 +227,7 @@ function writeStage(tx: AdmissionTx, iid: string, patch: Partial<RunState>): voi
       /* corrupt or mid-write: start fresh */
     }
   }
+  if(cur.batchMember && (!held || activeClaim?.kind!=='normal' || activeClaim.token!==held || !claimLive(activeClaim)))return;
   if (held && cur.claim !== held) return; // fenced: the record belongs to a newer claim
   const stageChanged = patch.stage && patch.stage !== cur.stage;
   const at = now();
@@ -293,6 +294,8 @@ export interface AdmitOptions {
   kind?: ClaimKind;
   /** Recovery: the attempt's UUID, recorded on the claim. */
   attempt?: string;
+  /** Trusted host transition only. The durable reservation supplies the execution token; prepare retains exact initialization for replay. */
+  rerun?: { batch:string; prepare:(run:RunState,current:RunState|undefined)=>RunState; admitted?:(run:RunState,claim:AdmissionClaim)=>void };
   /** Runs under the lock after the shared checks, with the ticket's current record; may throw to refuse (its message is
    *  the reason, nothing is written) or return more fields for the record. */
   also?: (current: RunState | undefined, busyKeys: ReadonlySet<string>) => Partial<RunState> | void;
@@ -306,6 +309,7 @@ export function admitRun(tx: AdmissionTx, dir: string, o: AdmitOptions): Admitte
   const proj = o.project ?? project;
   const key = keyFor(o.iid, proj);
   const kind = o.kind ?? "normal";
+  if(kind==='rerun')return {ok:false,reason:'Preserving rerun reservations require the exact host transition, not generic admission'};
   const root = realpathSync(o.projectRoot ?? process.env.FACTORY_PROJECT_ROOT ?? process.cwd());
   const exclusion = supervisorExclusion(tx.state, proj, root);
   if (exclusion) return { ok: false, reason: exclusion };
@@ -313,19 +317,24 @@ export function admitRun(tx: AdmissionTx, dir: string, o: AdmitOptions): Admitte
   if (baselines.some(b => b.project.tracker.project === proj || b.project.root === root))
     return { ok: false, reason: 'project held by acceptance baseline cleanup' };
   // A scoped batch pass must not delete or reconcile an outsider's stale starting reservation.
-  const runs = readRuns(dir, !o.patch?.batchMember);
-  const claims = Object.entries(tx.state.claims).filter(([, c]) => claimLive(c));
+  const runs = readRuns(dir, !o.patch?.batchMember, tx);
+  const reserved = tx.state.claims[key];
+  const transition = o.rerun && reserved?.kind==='rerun' && reserved.rerun?.batch===o.rerun.batch && o.patch?.batchMember?.id===o.rerun.batch;
+  if(o.rerun && (!transition || kind!=='normal'))return {ok:false,reason:'Rerun has already been admitted or lost its exact reservation; never relaunch it'};
+  const claims = Object.entries(tx.state.claims).filter(([k, c]) => claimLive(c) && !(transition && k===key));
   const current = runs.find((r) => r.key === key);
+  const rerunHold=claims.find(([,c])=>c.kind==='rerun' && (keyFor('namespace',c.project)===keyFor('namespace',proj) || c.rerun?.root===root));
+  if(rerunHold)return {ok:false,reason:`Project held by preserving rerun ${rerunHold[1].rerun?.batch}; explicit named resume required`};
   // A legacy launch has no batch footprint contract. Never replace a batch record or race a live batch member.
   if (!o.patch?.batchMember && (current?.batchMember || runs.some(r => r.project === proj && r.batchMember && (inFlight(r) || r.stage==='waiting' && r.batchMember.gate==='approved'))))
     return {ok:false,reason:'batch work requires owned batch dispatch'};
   if (o.patch?.batchMember && claims.some(([,c]) => c.project===proj && !runs.some(r=>r.claim===c.token && r.batchMember)))
     return {ok:false,reason:'project has a live claim without a known batch footprint'};
   const own = tx.state.claims[key];
-  if (own && claimLive(own)) return { ok: false, reason: `#${o.iid} already has a run in flight (${own.kind} claim, process ${own.owner.pid})` };
-  if (current && inFlight(current)) return { ok: false, reason: `#${o.iid} already has a run in flight (${current.stage}, process ${current.pid})` };
+  if (own && claimLive(own) && !transition) return { ok: false, reason: `#${o.iid} already has a run in flight (${own.kind} claim, process ${own.owner.pid})` };
+  if (current && inFlight(current) && !(transition && current.executionId===reserved.token && current.batchMember?.id===o.rerun!.batch)) return { ok: false, reason: `#${o.iid} already has a run in flight (${current.stage}, process ${current.pid})` };
   // Recovery holds its project: while an attempt (running, or with its container's removal unconfirmed) owns a ticket, no other run of that project starts.
-  const holder = claims.find(([k, c]) => k !== key && c.project === proj && c.kind === "recovery");
+  const holder = claims.find(([k, c]) => k !== key && c.project === proj && (c.kind === "recovery" || c.kind === 'rerun'));
   if (holder) return { ok: false, reason: `project ${proj ?? "(unnamed)"} is held by recovery on #${holder[1].iid}` };
   if (kind === "recovery") {
     const other = claims.find(([k, c]) => k !== key && c.project === proj)?.[1].iid ?? runs.find((r) => r.key !== key && r.project === proj && inFlight(r))?.iid;
@@ -334,7 +343,7 @@ export function admitRun(tx: AdmissionTx, dir: string, o: AdmitOptions): Admitte
   // Count normal run rows without mutating them during batch dispatch. A missing/invalid PID or an
   // unreadable start is ambiguous; only a positively dead process loses its slot. Live claims,
   // recovery ownership and baseline cleanup are independent fences, even for a dead row PID.
-  const occupying = runs.filter(r => inFlight(r) && (!o.patch?.batchMember || !Number.isSafeInteger(r.pid) || r.pid<=0 || processStart(r.pid)!==null));
+  const occupying = runs.filter(r => !(transition && r.key===key) && inFlight(r) && (!o.patch?.batchMember || !Number.isSafeInteger(r.pid) || r.pid<=0 || processStart(r.pid)!==null));
   const busy = new Set([...claims.map(([k]) => k), ...occupying.map((r) => r.key)]);
   if (busy.size + baselines.length >= o.cap) return { ok: false, reason: `no capacity: ${busy.size + baselines.length} ${baselines.length ? 'run(s)/baseline(s)' : 'run(s)'} in flight, cap ${o.cap}` };
   let extra: Partial<RunState> | void;
@@ -345,18 +354,23 @@ export function admitRun(tx: AdmissionTx, dir: string, o: AdmitOptions): Admitte
   }
   if (kind === 'delivery' && (!current || !validDelivery(current.delivery) || current.delivery.state !== 'ci-waiting')) return { ok: false, reason: 'no valid waiting delivery checkpoint' };
   const at = now();
-  const token = newToken();
+  const token = transition ? reserved.token : newToken();
   const claim: AdmissionClaim = { token, project: proj ?? "", iid: o.iid, kind, owner: ownerOf(o.pid), at, ...(o.attempt ? { attempt: o.attempt } : {}) };
   tx.state.claims[key] = claim;
   if (kind !== "recovery") tx.state.generations[claim.project] = (tx.state.generations[claim.project] ?? 0) + 1;
-  const { key: _key, evidenceUrl: _url, activity: _a, activityAt: _at, ...cur } = (current ?? {}) as Partial<BoardRun>;
+  const { key: _key, evidenceUrl: _url, activity: _a, activityAt: _at, ...cur } = (transition ? {} : current ?? {}) as Partial<BoardRun>;
   if (kind === 'delivery') {
     return { ok: true, key, token, claim, current, run: { ...current!, claim: token } };
   }
-  const run = trackStage(cur, { startedAt: at, ...cur, stage: "setup", note: "starting", starting: true, ...o.patch, ...extra,
+  let run = trackStage(cur, { startedAt: at, ...cur, stage: "setup", note: "starting", starting: true, ...o.patch, ...extra,
     queueReasons: undefined, iid: o.iid, project: proj, pid: o.pid, claim: token,
     verification: undefined, delivery: undefined, payloadCustody: undefined, recovery: kind === 'normal' ? undefined : cur.recovery,
     executionId: kind === "normal" ? token : cur.executionId, updatedAt: at, stageSince: at } as RunState, at);
+  if(transition) {
+    try { run=o.rerun!.prepare(run,current); }
+    catch(e){return {ok:false,reason:(e as Error).message};}
+    if(run.executionId!==token || run.claim!==token || run.starting!==false || run.batchMember?.id!==o.rerun!.batch)return {ok:false,reason:'Invalid fresh rerun initialization'};
+  }
   return { ok: true, key, token, claim, current, run };
 }
 
@@ -380,8 +394,10 @@ export function claimRun(o: AdmitOptions & { dir?: string }): Claim {
   return withAdmission(dir, (tx) => {
     const a = admitRun(tx, dir, o);
     if (!a.ok) return a;
-    tx.commit();
-    writeRecord(dir, a.key, a.run);
+    // The durable rerun fence remains authoritative until the exact projection is durable. A replay under that fence
+    // can finish conversion; once normal admission commits, no later caller can receive launch authority again.
+    if(o.rerun) {writeDurable(resolve(dir,`${a.key}.json`),JSON.stringify(a.run,null,2));tx.commit();o.rerun.admitted?.(a.run,a.claim);}
+    else {tx.commit();writeRecord(dir,a.key,a.run);}
     return { ok: true, run: a.run };
   });
 }
@@ -418,6 +434,7 @@ export function queueModelProblem(iid: string, patch: Pick<RunState, "title" | "
     let cur: Partial<RunState> = {};
     try { cur = JSON.parse(readFileSync(resolve(dir, `${key}.json`), "utf8")); }
     catch (e) { if ((e as NodeJS.ErrnoException).code !== "ENOENT") return false; }
+    if(cur.batchMember || claim?.kind==='rerun')return false;
     const ownsReservation = !!launchToken && claim?.token === launchToken && claim.kind === "normal"
       && cur.claim === launchToken && cur.starting === true;
     if (claim && !ownsReservation && (claim.kind === "recovery" || claimLive(claim))) return false;
@@ -450,7 +467,7 @@ export function markMergedOutside(iid: string, from: Stage, pr: { number: number
     } catch {
       return false;
     }
-    if (cur.stage !== from || cur.mergedAt || ![...PARKED, "stopped"].includes(cur.stage)) return false;
+    if (cur.batchMember || cur.stage !== from || cur.mergedAt || ![...PARKED, "stopped"].includes(cur.stage)) return false;
     if (cur.delivery) {
       const d = pr.checkpoint;
       if (!validDelivery(cur.delivery) || !validDelivery(d) || d.state !== 'merged' || d.number !== pr.number || d.url !== pr.url
@@ -468,31 +485,44 @@ export function markMergedOutside(iid: string, from: Stage, pr: { number: number
 /** Delete a run record (the dispatcher clears parked records for tickets that left the queue, and a launch it claimed
  *  but could not spawn). With `claim`, that normal claim is released too. */
 export function removeRun(iid: string, claim?: string): void {
-  if (claim) releaseClaim(stateDir(), keyFor(iid, project), claim, "normal");
-  rmSync(resolve(stateDir(), `${keyFor(iid, project)}.json`), { force: true });
+  withAdmission(stateDir(),tx=>{
+    const key=keyFor(iid,project), file=resolve(stateDir(),`${key}.json`), held=tx.state.claims[key];
+    let cur:RunState;try{cur=JSON.parse(readFileSync(file,'utf8'));}catch{return;}
+    if(cur.batchMember || held?.kind==='rerun')return;
+    if(claim) {
+      if(cur.claim!==claim || held?.token!==claim || held.kind!=='normal')return;
+      rmSync(file,{force:true});delete tx.state.claims[key];tx.commit();
+    } else if(!held)rmSync(file,{force:true});
+  });
   renderBoard();
 }
 
 /** Read every run. Normally reconcile crashed processes and drop dead unstarted reservations. Pass reconcile=false
  *  for refresh: even a dead process's historical record must remain byte-for-byte untouched. */
-export function readRuns(dir = stateDir(), reconcile = true): BoardRun[] {
+export function readRuns(dir = stateDir(), reconcile = true, admission?:AdmissionTx): BoardRun[] {
   if (!existsSync(dir)) return [];
   const runs: BoardRun[] = [];
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".json"))) {
     try {
       const file = resolve(dir, f);
-      let s: RunState = JSON.parse(readFileSync(file, "utf8"));
+      const raw=readFileSync(file,'utf8');
+      let s: RunState = JSON.parse(raw);
       if (s.implementationBaseSha !== undefined && !/^[0-9a-f]{40,64}$/.test(s.implementationBaseSha)) throw Error('invalid implementation baseline');
       if (s.verification !== undefined && (!s.verification || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s.verification.id) || !/^[0-9a-f]{40,64}$/.test(s.verification.tip) || !/^(?:[0-9a-f]{16}|[0-9a-f]{64})$/.test(s.verification.requirementsHash))) throw Error('invalid verification pointer');
       if (reconcile && !TERMINAL.includes(s.stage) && !PARKED.includes(s.stage) && s.pid !== process.pid && !alive(s.pid)) {
-        if (s.starting) {
-          rmSync(file, { force: true });
-          continue;
-        }
-        const at = now();
-        s = trackStage(s, { ...s, note: `process ${s.pid} exited without finishing (last stage: ${s.stage})`,
-          stage: "stopped", stageSince: at }, at);
-        writeRecord(dir, f.replace(/\.json$/, ''), s, 'reconciliation', 'process-exited');
+        let removed=false;
+        const settle=(tx:AdmissionTx)=>{
+          const key=f.replace(/\.json$/,''), claim=tx.state.claims[key];
+          // Reconciliation is a write: exact raw CAS and the same shared fence as admission/removal.
+          // Never stop/delete a projected transition, a newer row or a row whose normal owner is live/unknown.
+          if(readFileSync(file,'utf8')!==raw || claim && (claim.kind==='rerun' || claim.token!==s.claim || claim.kind!=='recovery' && claimLive(claim)))return;
+          if(s.starting){rmSync(file,{force:true});removed=true;return;}
+          const at=now();
+          s=trackStage(s,{...s,note:`process ${s.pid} exited without finishing (last stage: ${s.stage})`,stage:'stopped',stageSince:at},at);
+          writeRecord(dir,key,s,'reconciliation','process-exited');
+        };
+        if(admission)settle(admission);else withAdmission(dir,settle);
+        if(removed)continue;
       }
       runs.push({ ...s, key: f.replace(/\.json$/, "") });
     } catch {

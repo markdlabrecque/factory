@@ -131,6 +131,8 @@ test('persisted run transitions preserve normal/recovery identities, avoid heart
   writeRecord(d,'owner_repo--1',parked); writeRecord(d,'owner_repo--1',parked);
   writeRecord(d,'owner_repo--1',{...r,recovery:{attempt:1,id:'attempt-one'},stage:'setup',updatedAt:at});
   writeRecord(d,'owner_repo--1',{...r,recovery:{attempt:1,id:'attempt-one'},stage:'verifying',pid:2147483647,starting:undefined,updatedAt:at});
+  assert.equal(readRuns(d)[0].stage,'verifying','a dead row PID cannot override a still-live admission owner');
+  withAdmission(d,tx=>{delete tx.state.claims['owner_repo--1'];tx.commit()}); // Model loss of the owner as well as the row PID.
   readRuns(d);
   const events=exportEvents(d).events;
   assert.equal(events.filter(e=>e.eventKind==='execution-admitted').length,1);

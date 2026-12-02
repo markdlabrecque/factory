@@ -191,7 +191,7 @@ for(const kind of ['github','gitlab'] as const) test(`${kind}: fixed batch dispa
     assert.deepEqual(stopped.stopDiagnostics,diagnostic);assert.deepEqual(otherSelection().stopDiagnostics,diagnostic);
     const event=exportEvents(p.state,{project:'org/repo',ticket:'31'}).events.find(e=>e.to==='stopped')!;
     assert.equal(event.reasonCode,'tool-call-limit');assert.deepEqual(event.stopDiagnostics,diagnostic);
-    const log=readFileSync(join(projectLayoutPaths(root).logs,'run-31.log'),'utf8');
+    const log=readFileSync(join(projectLayoutPaths(root).logs,`run-31-${stopped.executionId}.log`),'utf8');
     assert.match(log,/stop-diagnostics: /);assert.ok(log.includes(JSON.stringify(diagnostic)));
     assert.doesNotMatch(JSON.stringify([stopped,otherSelection(),event,log]),/arbitrary secret|untrusted/);
   }
