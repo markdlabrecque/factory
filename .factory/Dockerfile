@@ -1,5 +1,6 @@
 # Factory agents have Pi, the writing-tests skill, global Playwright and shared non-root Chromium.
-FROM node:22-bookworm
+# Official node:26-bookworm (Node v26.14.0), pinned to its multi-arch index digest.
+FROM node:26-bookworm@sha256:a267362a914c45558402f13d3060af8fabefaee587799f2bb03f688108779f4d
 
 # Keep the Pi version already used by the deployed Factory image on rebuild.
 RUN npm install -g @earendil-works/pi-coding-agent@1.5.2
