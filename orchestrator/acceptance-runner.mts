@@ -12,7 +12,9 @@ import type { PayloadPointer } from './payload-custody.mts';
 import type { AttemptRecord } from './recovery.mts';
 const flat = existsSync(new URL('./admission.mts', import.meta.url));
 const admission = await import(flat ? './admission.mts' : '../board/admission.mts');
-const { readRuns, TERMINAL, PARKED } = await import(flat ? './board.mts' : '../board/board.mts');
+// Node 26 can resume this import before board's constants initialize; read them only when used.
+const board = await import(flat ? './board.mts' : '../board/board.mts');
+const { readRuns } = board;
 const { validateRuntimeBundle } = await import(flat ? './runtime-bundle.mts' : '../cli/src/runtime-bundle.mts');
 export interface BaselineRequest {
   stateDir: string; ownedRoot: string; custodyRoot: string; agentMounts: string[]; source: string;
@@ -130,7 +132,7 @@ export function reserveAcceptanceBaseline(input: BaselineRequest, authorization:
       if (acceptanceHash(tx.state.claims[r.candidate.key].owner)!==acceptanceHash(admission.ownerOf(process.pid))) throw Error('Candidate reserver is not workflow owner');
     }
     if (admission.supervisorExclusion(tx.state,r.project.tracker.project,r.project.root) || Object.values(tx.state.entries).some(e=>admission.admissionConflict(e.project,r.project) && e.id!==r.candidate?.entry)) throw Error('Baseline project held by managed/supervisor work');
-    const runs=readRuns(r.stateDir,false).filter(run=>![...TERMINAL,...PARKED].includes(run.stage));
+    const runs=readRuns(r.stateDir,false).filter(run=>![...board.TERMINAL,...board.PARKED].includes(run.stage));
     const claims=Object.entries(tx.state.claims).filter(([,c])=>admission.claimLive(c));
     if (baselines.some(b=>admission.admissionConflict(b.project,r.project)) || claims.some(([k,c])=>c.project===r.project.tracker.project && k!==r.candidate?.key) || runs.some(run=>run.project===r.project.tracker.project && run.key!==r.candidate?.key)) throw Error('Baseline project held by work/cleanup');
     if (new Set([...claims.map(([k])=>k),...runs.map(run=>run.key)]).size+baselines.length>=r.cap) throw Error('Baseline capacity held');

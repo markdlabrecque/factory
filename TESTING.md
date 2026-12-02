@@ -3,7 +3,7 @@
 
 ## Run the tests
 
-Requires Node 22.18+; CI uses Node 24. From the repository root:
+Requires Node 22.18+; CI uses Node 24 and 26. From the repository root:
 
 ```sh
 node --test orchestrator/*.test.mts board/*.test.mts cli/test/*.test.mts
@@ -17,9 +17,9 @@ node --test board/board-prototype.test.mjs
 
 It is not included in the three `.mts` globs above or the CI shard inventory. Run it when checking the prototype or its documented presentation contracts. Historical test counts in design and research reports describe those revisions, not the current suite.
 
-CI runs on pull requests targeting `main` or `develop`, with the same required jobs and deadlines for both integration targets. The copied refresh scenarios are partitioned by delivery, models, original input, Board, selection and ownership across `orchestrator/refresh*.test.mts`, sharing `refresh-fixture.mts`. All 45 existing registrations and their test bodies are retained; splitting the formerly serial file distributes process cost without reducing coverage or raising time limits. It runs four parallel jobs through `scripts/test-shard.sh`. Normal-entrypoint integration scenarios are partitioned by input, proof, sandbox and model routing across `orchestrator/verification-entrypoint*.test.mts`. They retain the same shared fixture and assertions; separate files distribute their process cost rather than leaving all scenarios serial in one shard. The runner expands exactly the three globs above, sorts paths with `LC_ALL=C`, and assigns zero-based file position modulo four to shards 1 through 4. New matching files enter the inventory automatically. Each shard keeps `--test-concurrency=4` and runs with a 480-second Node per-test default and a hard 1,200-second (20-minute) shell cap. CI allows 22 minutes for the shard step and 25 minutes for the job, so the inner cap fires first and leaves time for diagnostics and runner cleanup. These finite bounds allow for the observed 3–5× hosted slowdown: even a 135-second local shard at 5× would take about 11¼ minutes. No test-name filters or exclusions apply.
+CI runs on pull requests targeting `main` or `develop`, with the same required jobs and deadlines for both integration targets. The copied refresh scenarios are partitioned by delivery, models, original input, Board, selection and ownership across `orchestrator/refresh*.test.mts`, sharing `refresh-fixture.mts`. All 45 existing registrations and their test bodies are retained; splitting the formerly serial file distributes process cost without reducing coverage or raising time limits. It runs four parallel shard jobs per Node version (24 and 26) through `scripts/test-shard.sh`. Normal-entrypoint integration scenarios are partitioned by input, proof, sandbox and model routing across `orchestrator/verification-entrypoint*.test.mts`. They retain the same shared fixture and assertions; separate files distribute their process cost rather than leaving all scenarios serial in one shard. The runner expands exactly the three globs above, sorts paths with `LC_ALL=C`, and assigns zero-based file position modulo four to shards 1 through 4. New matching files enter the inventory automatically. Each shard keeps `--test-concurrency=4` and runs with a 480-second Node per-test default and a hard 1,200-second (20-minute) shell cap. CI allows 22 minutes for the shard step and 25 minutes for the job, so the inner cap fires first and leaves time for diagnostics and runner cleanup. These finite bounds allow for the observed 3–5× hosted slowdown: even a 135-second local shard at 5× would take about 11¼ minutes. No test-name filters or exclusions apply.
 
-Reproduce CI from the repository root with Node 24 and GNU `timeout`:
+Reproduce CI from the repository root with each of Node 24 and 26 and GNU `timeout`:
 
 ```sh
 bash scripts/test-shard.sh 1 4
@@ -30,7 +30,7 @@ bash scripts/test-shard.sh 4 4
 
 These commands may run sequentially locally; CI gives each shard its own runner. Add `--list` to print a shard's file assignment without executing tests. `cli/test/ci-shards.test.mts` checks the actual runner output against the current filesystem inventory for deterministic, exact-once coverage and checks the workflow matrix and deadlines. Empty or invalid shards fail rather than silently pass.
 
-The independent browser lifecycle job below remains mandatory. Its file also remains in the complete suite. Matrix fail-fast is disabled so a failing shard does not cancel the others. The existing `test` check succeeds only when all four shards and the browser lifecycle job succeed; failed, cancelled or skipped prerequisites cannot produce a green aggregate.
+The independent browser lifecycle job below remains mandatory. Its file also remains in the complete suite. Matrix fail-fast is disabled so a failing shard does not cancel the others. The existing `test` check succeeds only when all four shards and the browser lifecycle job succeed on both Node 24 and 26; failed, cancelled or skipped prerequisites cannot produce a green aggregate.
 
 Automated tests use temporary homes, synthetic projects, fake clocks and stubbed external commands. Browser-probe fixtures expose the running Node executable in their isolated PATH rather than assuming a system installation path. They must not control real user services, contact trackers, run agents, build Docker images or fetch credentials.
 
