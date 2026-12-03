@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ESNext"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "types": ["node"],
+    "typeRoots": ["./scripts/lint/node_modules/@types"],
+    "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "checkJs": false,
+    "strict": true,
+    "noEmit": true
+  },
+  "include": ["cli/**/*.mts", "orchestrator/**/*.mts", "board/**/*.mts", "scripts/**/*.mts", "cli/**/*.mjs", "orchestrator/**/*.mjs", "board/**/*.mjs", "scripts/**/*.mjs", "cli/**/*.cjs", "orchestrator/**/*.cjs", "board/**/*.cjs", "scripts/**/*.cjs"],
+  "exclude": ["**/node_modules", "orchestrator/vendor/smol-toml"]
+}

@@ -36,6 +36,21 @@ Automated tests use temporary homes, synthetic projects, fake clocks and stubbed
 
 `FACTORY_HOME` changes Factory's filesystem paths. It does **not** isolate `systemctl`, D-Bus or another service manager. Inject the fake backend or place test-owned command stubs first on the child process's PATH. Ensure unhandled calls cannot fall through to the host's service manager.
 
+## Lint/type foundation (diagnostic, not a required gate)
+
+The [Cloudflare Oxlint foundation](docs/linting.md) documents the isolated locked
+Node 26 tooling package, whole-file coverage, type inputs and remaining debt.
+Install the unchanged runtime dependencies with `npm ci --ignore-scripts`, then
+install tools separately with `npm ci --prefix scripts/lint --ignore-scripts`.
+Run `node scripts/lint/run.mjs` for the unchanged full preset, or
+`node scripts/lint/run.mjs --compiler --pretty false` for independent strict
+noEmit compiler diagnostics. Both currently fail on existing debt; neither is
+wired into required CI or replaces the test gates above. Tests and fixtures remain
+lint inputs. Inline HTML scripts are not covered. Direct executable positive and
+disposable negative controls prove the tooling boundary without retesting upstream
+rules in another automated suite. Runtime-package changes still require the
+separate opt-in offline actual-package smoke documented below.
+
 ## Docker Foundation D1
 
 The [D1 execution reference](docs/docker-execution.md) owns the schema, image pins,
