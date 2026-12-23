@@ -8,7 +8,7 @@ project = "markdlabrecque/factory" # factory:project
 host = "github.com"
 
 [agent]
-family = "anthropic" # openai|anthropic; anthropic uses the Claude subscription (CLAUDE_CODE_OAUTH_TOKEN)
+family = "openai"  # TEMP for #371 dogfood run; revert after # openai|anthropic; anthropic uses the Claude subscription (CLAUDE_CODE_OAUTH_TOKEN)
 
 # [workflow]
 # mode = "project"
